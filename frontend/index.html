@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101e24">
+  <title>Shuffle</title>
+  <link rel="stylesheet" href="assets/styles.css">
+  <script type="module" src="assets/app.js"></script>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <span>Shuffle</span>
+      <div id="spotify-status" class="spotify-status" role="img" aria-label="Spotify" hidden>
+        <img src="assets/spotify.png" alt="" width="26" height="26">
+        <span class="disconnected-mark" aria-hidden="true"></span>
+      </div>
+    </header>
+
+    <section id="setup" class="screen" aria-labelledby="setup-title">
+      <h1 id="setup-title" hidden>Connect Spotify</h1>
+      <p id="loading" role="status">Checking your connection…</p>
+      <img id="setup-logo" class="setup-logo" src="assets/spotify.png" alt="" width="76" height="76" hidden>
+      <form id="sign-in" class="actions" hidden>
+        <label for="owner-key">Owner key</label>
+        <input id="owner-key" name="owner_key" type="password" required spellcheck="false" autocapitalize="off">
+        <button class="button primary" type="submit">Sign in</button>
+      </form>
+      <a id="connect" class="button primary" href="auth/login" hidden>Connect Spotify</a>
+      <p id="setup-message" class="message" role="alert" hidden></p>
+      <button id="retry" class="button secondary" type="button" hidden>Try again</button>
+    </section>
+
+    <section id="picker" class="screen" aria-labelledby="picker-title" hidden>
+      <h1 id="picker-title">Pick a playlist</h1>
+      <fieldset id="playlists" class="playlists" aria-labelledby="picker-title"></fieldset>
+      <p id="empty" class="message" hidden>Create a playlist in Spotify, then come back to shuffle it.</p>
+
+      <div class="actions">
+        <div id="progress" class="progress" hidden>
+          <div class="progress-heading">
+            <label for="shuffle-progress" id="progress-label">Preparing playlist…</label>
+            <span id="progress-percent"></span>
+          </div>
+          <progress id="shuffle-progress" max="100"></progress>
+          <span id="progress-count" class="muted"></span>
+        </div>
+        <p id="picker-message" class="message" role="status" hidden></p>
+        <button id="shuffle" class="button primary" type="button" disabled>Shuffle</button>
+        <button id="shortcut" class="button secondary" type="button" disabled>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 15V3m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2"/>
+          </svg>
+          Add Home Screen Shortcut
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <template id="playlist-template">
+    <label class="playlist">
+      <input type="radio" name="playlist">
+      <img class="cover" src="assets/record.webp" alt="" width="64" height="64" loading="lazy">
+      <span class="playlist-details">
+        <span class="playlist-name"></span>
+        <span class="track-count"></span>
+      </span>
+      <span class="radio-mark" aria-hidden="true"></span>
+    </label>
+  </template>
+
+  <dialog id="shortcut-dialog" aria-labelledby="shortcut-title">
+    <form method="dialog">
+      <h2 id="shortcut-title">Add Home Screen Shortcut</h2>
+      <p id="shortcut-playlist" class="muted"></p>
+      <ol class="shortcut-steps">
+        <li>Add <strong>Get Contents of URL</strong> in Apple Shortcuts. Use this URL and set Method to <strong>POST</strong>.
+          <div class="copy-field">
+            <input id="shortcut-url" type="text" aria-label="Shortcut URL" readonly>
+            <button type="button" data-copy="shortcut-url" aria-label="Copy shortcut URL">Copy</button>
+          </div>
+        </li>
+        <li>Add an <strong>Authorization</strong> header with this value.
+          <div class="copy-field">
+            <input id="shortcut-authorization" type="text" aria-label="Authorization value" readonly>
+            <button type="button" data-copy="shortcut-authorization" aria-label="Copy authorization value">Copy</button>
+          </div>
+          Add a <strong>Prefer</strong> header with the value <code>respond-async</code>.
+        </li>
+        <li>Set Request Body to <strong>JSON</strong> and add a Text field named <code>playlist_id</code>.
+          <div class="copy-field">
+            <input id="shortcut-playlist-id" type="text" aria-label="Playlist ID" readonly>
+            <button type="button" data-copy="shortcut-playlist-id" aria-label="Copy playlist ID">Copy</button>
+          </div>
+        </li>
+        <li>Open the shortcut’s <strong>Details</strong> and tap <strong>Add to Home Screen</strong>.</li>
+      </ol>
+      <p id="copy-message" class="message" role="status" hidden></p>
+      <button class="button primary" autofocus>Done</button>
+    </form>
+  </dialog>
+</body>
+</html>

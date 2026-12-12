@@ -1,0 +1,4 @@
+.env
+shuffle-state.json
+.shuffle-state-*
+/backend/spotify-shuffler
