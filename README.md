@@ -2,6 +2,29 @@
 
 A mobile-first web app for one Spotify account. Pick a playlist and shuffle its custom order in Spotify, or create an Apple Shortcut that shuffles it from your Home Screen.
 
+Choose **Make shuffled copy** to save a shuffled version as a new private playlist. Spotify accepts up to 100 items per add request. If the source contains local files or items Spotify reports as unavailable, the app reports the problem before creating the copy. If the job stops after creation, the new playlist may be incomplete. [Spotify playlist items](https://developer.spotify.com/personal/documentation/web-api/reference/add-items-to-playlist)
+
+**Fast shuffle original** runs in the background after one click. It reuses an owned backup when Spotify tracks and episodes match by URI and duplicate count. Shuffler requests private when creating a backup and accepts the visibility Spotify applies. Backup order can differ. If the inventory changes, Shuffler compares the calls needed for a guarded update and a replacement. It verifies a replacement before removing an unambiguous predecessor from your Spotify library.
+
+Shuffler picks one random order for every source entry, including local files. It compares moving existing ranges with batching Spotify items around local files or moving the local entries afterward. For up to 25 local entries, it also considers moving a group together before adding batches and uses that plan only if it saves requests. Local entries stay in the original throughout. When Spotify returns an entry that cannot be identified for batch editing, Shuffler uses positional moves. A local-only playlist also uses positional moves. [Spotify playlist snapshots and local files](https://developer.spotify.com/personal/documentation/web-api/concepts/playlists)
+
+Avoid editing the playlist during **Fast shuffle original**. Shuffler uses the playlist loaded before backup preparation and applies batches and positional moves without rereading the playlist before each write. A missed change or outside edit can shift positions and cause a move to select the wrong entry. Shuffler checks the complete order at the end using only item pages. It retries mismatches with version checks and pauses if the order still differs. An edit during the final read can escape detection. It also checks the saved order before resuming an interrupted shuffle.
+
+The server caches verified inventories by snapshot ID. It saves the target order and checkpoints before playlist writes, then checks Spotify's saved state before resuming a write with an uncertain result. After a server restart, an active job resumes when it can establish what Spotify applied. A paused job can resume through **Fast shuffle original**. **Clear paused shuffle** discards the saved plan once the source still contains every original item. The website shows the current step and reports completion after verifying the saved order.
+
+Keep the source and backup untouched while the job runs. Spotify records new dates for re-added items. If recovery needs your input, open the linked Spotify backup for missing Spotify tracks. The backup contains Spotify tracks and episodes. Local entries remain in the original playlist.
+
+## Install on iPhone
+
+Both versions use the same running Shuffler server. Use its HTTPS address including the path prefix. A loopback address on your phone points to the phone itself. Deploy the updated server to pick up changes to the embedded web app. No Spotify credentials belong in the IPA.
+
+- **Home Screen web app** — Open the server in Safari, tap Share, then Add to Home Screen. Enable Open as Web App if prompted. The web app caches only its public interface. Sign-in, playlist loading and shuffling require a connection. The separate Apple Shortcut runs a shuffle directly.
+- **SideStore** — Download the **Shuffle-iOS** artifact from a successful **Shuffle iPhone IPA** GitHub Actions run and unzip it. Import `Shuffle.ipa` into SideStore on iOS 16 or newer for signing and installation. Enter the server URL when prompted. Tap Server to change it. The app loads the hosted interface and uses its own sign-in session.
+
+The copy and backup links request the Spotify app. On the web, choose **Open in browser** if the Spotify app is unavailable. The iPhone client also recognizes older Spotify playlist website links and tries the app first.
+
+The iOS workflow builds the Swift client on macOS when its files change on `main` or `codex/ios-preview`. It uploads an ad hoc signed device build as an Actions artifact. No Apple signing credentials are stored in the repository.
+
 ## Run on the Pi
 
 Use Go 1.24 or newer and a Spotify Premium account. Create a Spotify developer app and register the callback exactly as shown below. Forward `/spotify-shuffle/` on your existing Tailscale Funnel to this server, preserving the path prefix.
@@ -11,15 +34,16 @@ Use Go 1.24 or newer and a Spotify Premium account. Create a Spotify developer a
 | `SHUFFLE_BASE_URL` | `https://your-pi.your-tailnet.ts.net/spotify-shuffle` |
 | `SPOTIFY_CLIENT_ID` | Developer app client ID |
 | `SPOTIFY_CLIENT_SECRET` | Developer app client secret |
-| `SHUFFLE_OWNER_KEY` | Generate a private random key with `openssl rand -hex 32` |
+| `SHUFFLE_OWNER_KEY` | Server secret used to sign browser sessions and shortcuts. Keep the existing value when upgrading. For a new installation, generate it with `openssl rand -hex 32`. |
+| `SPOTIFY_OWNER_ACCOUNT_ID` | Required for first setup without a usable Spotify connection. Use the `account_id` field from [Spotify's current-user profile](https://developer.spotify.com/personal/documentation/web-api/reference/get-current-users-profile). |
 | `SHUFFLE_LISTEN` | Defaults to `127.0.0.1:8080` |
 | `SHUFFLE_STATE_FILE` | Defaults to `shuffle-state.json`. Use a persistent directory writable by the service. |
 
 The registered callback for this example is `https://your-pi.your-tailnet.ts.net/spotify-shuffle/auth/callback`. For local testing, use the exact loopback URL `http://127.0.0.1:8080` and register its `/auth/callback`.
 
-From the repo root, run `cd backend`. With the environment set, run `go build .` and start `./spotify-shuffler`. The default state file is relative to the working directory. To reuse an existing state file, set `SHUFFLE_STATE_FILE` to its absolute path. The service saves the Spotify refresh token in that mode-0600 file and refreshes access automatically, including after a restart.
+From the repo root, run `cd backend`. With the environment set, run `go build .` and start `./spotify-shuffler`. The default state file is relative to the working directory. To reuse an existing state file, set `SHUFFLE_STATE_FILE` to its absolute path. The service saves the Spotify refresh token in that mode-0600 file and refreshes access automatically, including after a restart. Fast shuffle inventories and checkpoints use a separate mode-0600 file at the state path with `.fast-shuffle.json` appended. Keep both files in the same persistent directory.
 
-Reconnect Spotify once if you authorized an earlier version so Spotify grants the current playlist editing scopes. Regenerate any shortcuts created by the earlier version. Spotify refresh tokens expire after 180 days, at which point Spotify asks for consent again. [Spotify refresh tokens](https://developer.spotify.com/personal/documentation/web-api/concepts/refresh-tokens)
+After upgrading, choose **Sign in with Spotify** in your browser. The app identifies the allowed account from your existing connection on the first successful sign-in and saves its account ID. If the old connection has expired before that first sign-in, set `SPOTIFY_OWNER_ACCOUNT_ID` on the server. Spotify refresh tokens expire after 180 days, at which point Spotify asks for consent again. [Spotify refresh tokens](https://developer.spotify.com/personal/documentation/web-api/concepts/refresh-tokens)
 
 For a direct Funnel mount, include the path on both the mount and the local target. Tailscale strips the mount prefix before proxying. [Tailscale Funnel CLI](https://tailscale.com/docs/reference/tailscale-cli/funnel)
 
@@ -33,18 +57,21 @@ Paths are relative to `SHUFFLE_BASE_URL`. POST requests take JSON.
 
 | Method and path | Use |
 | --- | --- |
-| `POST /api/session` | Send `{"owner_key":"..."}` to set a 30-day owner session cookie. |
-| `GET /api/session` | Read `signed_in` and `connected`. |
-| `GET /auth/login` | Navigate here with the owner cookie to connect Spotify. The callback returns to the base URL. |
+| `GET /api/session` | Read `signed_in`, `connected`, and the canonical Spotify sign-in URL in `login_url`. |
+| `GET /auth/login` | Sign in with the allowed Spotify account. The callback sets a 30-day session cookie and returns to the base URL. |
 | `GET /api/playlists` | With the owner cookie, list playlist IDs, names, cover URLs, and item counts. |
 | `POST /api/shortcut` | With the owner cookie, send `{"playlist_id":"..."}` to get the shuffle URL, HTTP method, and headers. |
 | `POST /shuffle` | Send `{"playlist_id":"..."}` with the owner cookie or the playlist-specific Authorization header. |
+| `POST /shuffle/fast` | With the owner cookie, send `{"playlist_id":"..."}` to back up and batch-shuffle the original in the background. Status includes the backup link, reuse or update flags, and whether a checkpoint is waiting for recovery. |
+| `POST /shuffle/copy` | With the owner cookie, send `{"playlist_id":"..."}` to make a private shuffled copy in the background. The status includes `copy_playlist_id` once Spotify creates the copy. |
 | `GET /shuffle/status/{job}` | Read the latest background shuffle's progress using the same authorization as its POST. |
+| `POST /shuffle/status/{job}/cancel` | Request cancellation of the latest background shuffle using the same authorization. A fast shuffle pauses and retains its checkpoint. |
+| `POST /shuffle/status/{job}/discard` | With the owner cookie, clear a paused fast-shuffle checkpoint after confirming the original still contains its items. |
 
 For Apple Shortcuts, use **Get Contents of URL** with the returned URL and POST method. Set `Authorization` to the returned value, including `Bearer`, and `Prefer` to `respond-async`. Set the JSON request body to include the `playlist_id` field. The Pi returns HTTP 202 and a status URL, then continues the shuffle after the shortcut exits. Rotating the owner key invalidates existing browser sessions and shortcuts.
 
 A browser can send `Accept: application/x-ndjson` to `POST /shuffle` for progress. Read one JSON object per line. The `reading` stage gets the playlist's size and current version. The `reordering` stage reports the number of positions settled in `loaded` and the playlist size in `total`. The terminal stage is `done` or `error`. An error after streaming begins arrives in the stream. A request with neither header returns a single JSON result when the shuffle finishes.
 
-The service moves entries in the original playlist by position, preserving duplicate entries, unavailable items, and local files. Spotify processes one move per request, so large playlists can take several minutes. Spotify saves each move as it succeeds. If a shuffle is interrupted, the moves already saved remain applied. Choose a playlist you can edit and let the shuffle finish before changing its order in Spotify. [Spotify playlist reordering](https://developer.spotify.com/personal/documentation/web-api/reference/reorder-or-replace-playlists-items)
+`POST /shuffle` moves entries in the original playlist by position, preserving duplicate entries, unavailable items, and local files. Spotify processes one move per request, so large playlists can take several minutes. Spotify saves each move as it succeeds. If a shuffle is interrupted, the moves already saved remain applied. Choose a playlist you can edit and let the shuffle finish before changing its order in Spotify. [Spotify playlist reordering](https://developer.spotify.com/personal/documentation/web-api/reference/reorder-or-replace-playlists-items)
 
-Open `SHUFFLE_BASE_URL` in your browser, enter your owner key, and connect Spotify. The Go binary embeds the HTML, CSS, JavaScript, and images from the top-level `frontend/` directory. Keep `frontend/` alongside `backend/` when building from source. After editing the frontend, rebuild the binary or restart `go run .` from `backend/`.
+Open `SHUFFLE_BASE_URL` in your browser and choose **Sign in with Spotify**. The Go binary embeds the HTML, CSS, JavaScript, and images from the top-level `frontend/` directory. Keep `frontend/` alongside `backend/` when building from source. After editing the frontend, rebuild the binary or restart `go run .` from `backend/`.

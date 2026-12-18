@@ -15,7 +15,8 @@ type playlistSnapshot struct {
 type playlistMove struct {
 	RangeStart   int    `json:"range_start"`
 	InsertBefore int    `json:"insert_before"`
-	SnapshotID   string `json:"snapshot_id"`
+	RangeLength  int    `json:"range_length,omitempty"`
+	SnapshotID   string `json:"snapshot_id,omitempty"`
 }
 
 func (s *spotifyClient) shuffle(ctx context.Context, id string, report func(result) error) (result, error) {

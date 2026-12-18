@@ -15,8 +15,13 @@ func TestFrontendRoutes(t *testing.T) {
 			}{
 				{"/", "text/html", `src="assets/app.js"`},
 				{"/assets/app.js", "javascript", "loadApp()"},
+				{"/sw.js", "javascript", "self.registration.scope"},
+				{"/assets/manifest.webmanifest", "application/manifest+json", `"display": "standalone"`},
+				{"/assets/shuffle-180.png", "image/png", ""},
+				{"/assets/shuffle-192.png", "image/png", ""},
+				{"/assets/shuffle-512.png", "image/png", ""},
 				{"/assets/spotify.png", "image/png", ""},
-				{"/api/session", "application/json", `"signed_in":false`},
+				{"/api/session", "application/json", `"login_url":"https://pi.example` + prefix + `/auth/login"`},
 			} {
 				w := send(t, app, http.MethodGet, page.path, "", nil)
 				if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), page.contentType) ||
