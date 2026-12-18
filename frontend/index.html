@@ -19,8 +19,12 @@
   <main class="app">
     <header class="topbar">
       <span>Shuffle</span>
-      <div id="spotify-status" class="spotify-status" role="img" aria-label="Spotify" hidden>
-        <img src="assets/spotify.png" alt="" width="26" height="26">
+      <div class="account">
+        <span id="account-name" hidden></span>
+        <button id="sign-out" type="button" hidden>Sign out</button>
+        <div id="spotify-status" class="spotify-status" role="img" aria-label="Spotify" hidden>
+          <img src="assets/spotify.png" alt="" width="26" height="26">
+        </div>
       </div>
     </header>
 
@@ -40,7 +44,7 @@
           <span id="playlist-count"></span>
         </div>
         <fieldset id="playlists" class="playlists" aria-labelledby="picker-title"></fieldset>
-        <p id="empty" class="message" hidden>No playlists to shuffle. Create a playlist in Spotify, then come back.</p>
+        <p id="empty" class="message" hidden>No playlists of your own to shuffle. Create one in Spotify, then come back.</p>
       </div>
 
       <section class="actions" id="actions" aria-label="Shuffle controls">

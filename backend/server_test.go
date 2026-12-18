@@ -36,7 +36,7 @@ func testApp(t *testing.T, transport testTransport) *appServer {
 		clientID: "test-client", clientSecret: "test-secret",
 	}
 	return &appServer{cfg: cfg, spotify: &spotifyClient{
-		cfg:  cfg,
+		cfg: cfg, userID: "me",
 		http: &http.Client{Transport: transport},
 	}}
 }
@@ -137,11 +137,11 @@ func TestOAuthConnectionSurvivesRestart(t *testing.T) {
 		t.Fatalf("callback did not safely recover from wrong state: %d %s", bad.Code, bad.Body)
 	}
 	bad = send(t, app, http.MethodGet, "/auth/callback?code=wrong-account-code&state="+url.QueryEscape(state), "", cookies)
-	if bad.Code != http.StatusForbidden || len(bad.Result().Cookies()) != 1 {
-		t.Fatalf("callback accepted a different account: %d %s", bad.Code, bad.Body)
+	if bad.Code != http.StatusSeeOther || len(bad.Result().Cookies()) != 2 {
+		t.Fatalf("callback failed to isolate another account: %d %s", bad.Code, bad.Body)
 	}
 	if saved, err := readState(app.cfg.stateFile); err != nil || saved.RefreshToken != "legacy" || saved.AccountID != "" {
-		t.Fatal("refusing another account changed the existing connection")
+		t.Fatal("adding another account changed the existing connection")
 	}
 	login = send(t, app, http.MethodGet, "/auth/login", "", nil)
 	stateCookie = login.Result().Cookies()[0]
@@ -164,7 +164,7 @@ func TestOAuthConnectionSurvivesRestart(t *testing.T) {
 		t.Fatalf("saved connection: %+v, %v", saved, err)
 	}
 	app.spotify = &spotifyClient{
-		cfg: app.cfg, token: oauth2.Token{RefreshToken: saved.RefreshToken}, accountID: saved.AccountID, http: app.spotify.http,
+		cfg: app.cfg, token: oauth2.Token{RefreshToken: saved.RefreshToken}, accountID: saved.AccountID, userID: saved.UserID, http: app.spotify.http,
 	}
 	session := send(t, app, http.MethodGet, "/api/session", "", func(r *http.Request) { r.AddCookie(owner) })
 	if session.Code != http.StatusOK || !strings.Contains(session.Body.String(), `"connected":true`) {
@@ -181,42 +181,6 @@ func TestOAuthConnectionSurvivesRestart(t *testing.T) {
 	saved, err = readState(app.cfg.stateFile)
 	if err != nil || saved.RefreshToken != "rotated" || saved.AccountID != "owner-account" {
 		t.Fatalf("refresh token was lost when Spotify omitted its replacement: %v", err)
-	}
-}
-
-func TestSpotifySignInRequiresTrustedAccountForFirstSetup(t *testing.T) {
-	for _, tc := range []struct {
-		name, accountID string
-		status          int
-	}{
-		{"unconfigured", "", http.StatusServiceUnavailable},
-		{"configured owner", "owner-account", http.StatusSeeOther},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			app := testApp(t, func(r *http.Request) (*http.Response, error) {
-				switch r.URL.Path {
-				case "/api/token":
-					return upstream(200, `{"access_token":"access","refresh_token":"saved","expires_in":3600}`)
-				case "/v1/me":
-					return upstream(200, `{"account_id":"owner-account"}`)
-				default:
-					t.Fatalf("unexpected Spotify request: %s", r.URL.Path)
-					return nil, nil
-				}
-			})
-			app.spotify.cfg.ownerAccountID = tc.accountID
-			login := send(t, app, http.MethodGet, "/auth/login", "", nil)
-			state := login.Result().Cookies()[0]
-			callback := send(t, app, http.MethodGet, "/auth/callback?code=test-code&state="+state.Value, "",
-				func(r *http.Request) { r.AddCookie(state) })
-			if callback.Code != tc.status {
-				t.Fatalf("callback: %d %s", callback.Code, callback.Body)
-			}
-			saved, err := readState(app.cfg.stateFile)
-			if err != nil || saved.AccountID != tc.accountID || (saved.RefreshToken != "") != (tc.accountID != "") {
-				t.Fatalf("unexpected persisted connection for %s: %v", tc.name, err)
-			}
-		})
 	}
 }
 
@@ -281,7 +245,7 @@ func TestLargeShuffleReordersOriginalPlaylist(t *testing.T) {
 		case r.URL.Path == "/api/token":
 			return upstream(200, `{"access_token":"access","expires_in":3600}`)
 		case r.URL.Path == path && r.Method == http.MethodGet:
-			return upstream(200, fmt.Sprintf(`{"snapshot_id":%q,"items":{"total":%d}}`, snapshot, total))
+			return upstream(200, fmt.Sprintf(`{"snapshot_id":%q,"owner":{"id":"me"},"items":{"total":%d}}`, snapshot, total))
 		case r.URL.Path == path+"/items" && r.Method == http.MethodPut:
 			var move struct {
 				From       int    `json:"range_start"`
@@ -379,7 +343,7 @@ func TestShortcutReorderRunsInBackground(t *testing.T) {
 		case r.URL.Path == "/api/token":
 			return upstream(200, `{"access_token":"access","expires_in":3600}`)
 		case r.URL.Path == "/v1/playlists/"+id && r.Method == http.MethodGet:
-			return upstream(200, `{"snapshot_id":"original","items":{"total":2}}`)
+			return upstream(200, `{"snapshot_id":"original","owner":{"id":"me"},"items":{"total":2}}`)
 		case r.URL.Path == "/v1/playlists/"+id+"/items" && r.Method == http.MethodPut:
 			return upstream(200, `{"snapshot_id":"updated"}`)
 		default:
@@ -433,7 +397,7 @@ func TestCancelBackgroundShuffle(t *testing.T) {
 	app := testApp(t, func(r *http.Request) (*http.Response, error) {
 		switch {
 		case r.URL.Path == path && r.Method == http.MethodGet:
-			return upstream(200, `{"snapshot_id":"original","items":{"total":10}}`)
+			return upstream(200, `{"snapshot_id":"original","owner":{"id":"me"},"items":{"total":10}}`)
 		case r.URL.Path == path+"/items" && r.Method == http.MethodPut:
 			moveStarted <- struct{}{}
 			select {
@@ -498,10 +462,10 @@ func TestPickerHidesBackupsWithoutChangingDiscovery(t *testing.T) {
 			t.Fatalf("unexpected request %s", r.URL.Path)
 		}
 		return upstream(200, `{"items":[
-			{"id":"aaaaaaaaaaaaaaaaaaaaaa","name":"Library — Backup"},
-			{"id":"bbbbbbbbbbbbbbbbbbbbbb","name":"Renamed"},
-			{"id":"cccccccccccccccccccccc","name":"Backup vocals"},
-			{"id":"dddddddddddddddddddddd","name":"Library"}]}`)
+			{"owner":{"id":"me"},"id":"aaaaaaaaaaaaaaaaaaaaaa","name":"Library — Backup"},
+			{"owner":{"id":"me"},"id":"bbbbbbbbbbbbbbbbbbbbbb","name":"Renamed"},
+			{"owner":{"id":"me"},"id":"cccccccccccccccccccccc","name":"Backup vocals"},
+			{"owner":{"id":"me"},"id":"dddddddddddddddddddddd","name":"Library"}]}`)
 	})
 	app.spotify.token = oauth2.Token{AccessToken: "fake", RefreshToken: "fake", Expiry: time.Now().Add(time.Hour)}
 	state, err := app.spotify.loadFastState()

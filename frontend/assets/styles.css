@@ -43,6 +43,26 @@ button:disabled { cursor: default; }
   letter-spacing: -.04em;
 }
 
+.account {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  min-width: 0;
+  margin-left: 1rem;
+  font-size: .9rem;
+  font-weight: 550;
+  letter-spacing: normal;
+}
+#account-name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sign-out {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  white-space: nowrap;
+  min-height: 44px;
+  padding: .25rem;
+}
+#sign-out:hover { text-decoration: underline; }
 .spotify-status { display: flex; align-items: center; position: relative; }
 .spotify-status.is-disconnected::after {
   content: "";

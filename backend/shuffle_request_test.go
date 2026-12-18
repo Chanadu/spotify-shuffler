@@ -190,7 +190,7 @@ func TestRestoredShuffleRejectsChangedCountBeforeFirstWrite(t *testing.T) {
 		if r.Method != http.MethodGet || !strings.Contains(r.URL.Query().Get("fields"), "items(total)") {
 			t.Fatalf("expected a combined version and count check, got %s %s", r.Method, r.URL)
 		}
-		return upstream(200, `{"snapshot_id":"same","items":{"total":3}}`)
+		return upstream(200, `{"snapshot_id":"same","owner":{"id":"me"},"items":{"total":3}}`)
 	})
 	app.spotify.token = oauth2.Token{AccessToken: "fake", RefreshToken: "fake", Expiry: time.Now().Add(time.Hour)}
 	entries := []playlistItem{{URI: "spotify:local:A:B:C:120", Local: true}, {URI: "spotify:track:" + strings.Repeat("a", 22)}}
@@ -211,7 +211,7 @@ func TestSourceCheckpointsRejectWrongLocalFile(t *testing.T) {
 				if strings.HasSuffix(r.URL.Path, "/items") {
 					return upstream(200, `{"items":[{"is_local":true,"item":{"uri":"spotify:local:A:B:Wrong:120"}}]}`)
 				}
-				return upstream(200, `{"snapshot_id":"current","items":{"total":1}}`)
+				return upstream(200, `{"snapshot_id":"current","owner":{"id":"me"},"items":{"total":1}}`)
 			})
 			app.spotify.token = oauth2.Token{AccessToken: "fake", RefreshToken: "fake", Expiry: time.Now().Add(time.Hour)}
 			local := playlistItem{URI: "spotify:local:A:B:Expected:120", Local: true}

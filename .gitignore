@@ -5,3 +5,5 @@ shuffle-state.json
 /backend/spotify-shuffler
 
 /client/packages/
+
+*.accounts/

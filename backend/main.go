@@ -17,25 +17,23 @@ import (
 )
 
 type config struct {
-	base           string
-	prefix         string
-	secure         bool
-	listen         string
-	stateFile      string
-	ownerKey       string
-	ownerAccountID string
-	clientID       string
-	clientSecret   string
+	base         string
+	prefix       string
+	secure       bool
+	listen       string
+	stateFile    string
+	ownerKey     string
+	clientID     string
+	clientSecret string
 }
 
 func loadConfig() (config, error) {
 	cfg := config{
-		listen:         os.Getenv("SHUFFLE_LISTEN"),
-		stateFile:      os.Getenv("SHUFFLE_STATE_FILE"),
-		ownerKey:       os.Getenv("SHUFFLE_OWNER_KEY"),
-		ownerAccountID: strings.TrimSpace(os.Getenv("SPOTIFY_OWNER_ACCOUNT_ID")),
-		clientID:       os.Getenv("SPOTIFY_CLIENT_ID"),
-		clientSecret:   os.Getenv("SPOTIFY_CLIENT_SECRET"),
+		listen:       os.Getenv("SHUFFLE_LISTEN"),
+		stateFile:    os.Getenv("SHUFFLE_STATE_FILE"),
+		ownerKey:     os.Getenv("SHUFFLE_OWNER_KEY"),
+		clientID:     os.Getenv("SPOTIFY_CLIENT_ID"),
+		clientSecret: os.Getenv("SPOTIFY_CLIENT_SECRET"),
 	}
 	if cfg.listen == "" {
 		cfg.listen = "127.0.0.1:8080"
@@ -62,6 +60,7 @@ func loadConfig() (config, error) {
 }
 
 type diskState struct {
+	UserID       string `json:"user_id,omitempty"`
 	RefreshToken string `json:"refresh_token"`
 	AccountID    string `json:"account_id,omitempty"`
 }
@@ -135,7 +134,7 @@ func main() {
 	app := appServer{
 		cfg: cfg,
 		spotify: &spotifyClient{
-			cfg: cfg, token: oauth2.Token{RefreshToken: state.RefreshToken}, accountID: state.AccountID,
+			cfg: cfg, token: oauth2.Token{RefreshToken: state.RefreshToken}, accountID: state.AccountID, userID: state.UserID,
 			http: &http.Client{
 				Timeout: 15 * time.Second,
 				CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -143,6 +142,9 @@ func main() {
 				},
 			},
 		},
+	}
+	if err := app.restoreAccounts(); err != nil {
+		log.Fatal(err)
 	}
 	app.restoreFastJob()
 	server := &http.Server{

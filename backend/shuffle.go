@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
-	"net/url"
 )
 
 type playlistSnapshot struct {
@@ -21,23 +20,13 @@ type playlistMove struct {
 
 func (s *spotifyClient) shuffle(ctx context.Context, id string, report func(result) error) (result, error) {
 	path := "/playlists/" + id
-	fields := url.Values{"fields": {"snapshot_id,items(total)"}}
-	var playlist struct {
-		playlistSnapshot
-		Items struct{ Total *int }
-	}
-	if err := s.api(ctx, http.MethodGet, path+"?"+fields.Encode(), nil, &playlist); err != nil {
+	playlist, err := s.readPlaylistDetails(ctx, path)
+	if err != nil {
 		return result{}, playlistEditError(err)
-	}
-	if playlist.Items.Total == nil {
-		return result{}, &shuffleError{http.StatusForbidden, "playlist_unavailable", "Spotify did not provide this playlist’s items. Choose a playlist you can edit."}
 	}
 	total := *playlist.Items.Total
 	if total < 2 {
 		return result{}, &shuffleError{http.StatusUnprocessableEntity, "playlist_too_short", "Choose a playlist with at least two items."}
-	}
-	if playlist.ID == "" {
-		return result{}, errors.New("Spotify returned a playlist without a snapshot")
 	}
 
 	progress := result{Stage: "reordering", Total: &total}

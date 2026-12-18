@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"spotify-shuffler/frontend"
 )
 
@@ -32,11 +34,13 @@ const (
 var spotifyID = regexp.MustCompile(`^[A-Za-z0-9]{22}$`)
 
 type appServer struct {
-	cfg     config
-	spotify *spotifyClient
-	edit    sync.Mutex
-	jobMu   sync.Mutex
-	lastJob shuffleJob
+	accounts sync.Map // account key to *appServer, on the root server only
+	prefix   string   // credential prefix, empty for the original account
+	cfg      config
+	spotify  *spotifyClient
+	edit     sync.Mutex
+	jobMu    sync.Mutex
+	lastJob  shuffleJob
 }
 
 type result struct {
@@ -79,17 +83,28 @@ func (a *appServer) routes() http.Handler {
 	mux.HandleFunc("GET "+a.cfg.prefix+"/{$}", frontend.ServeApp)
 	mux.HandleFunc("GET "+a.cfg.prefix+"/sw.js", frontend.ServeWorker)
 	mux.HandleFunc("GET "+a.cfg.prefix+"/assets/{asset}", frontend.ServeAsset)
-	mux.HandleFunc("GET "+a.cfg.prefix+"/api/session", a.session)
 	mux.HandleFunc("GET "+a.cfg.prefix+"/auth/login", a.login)
 	mux.HandleFunc("GET "+a.cfg.prefix+"/auth/callback", a.callback)
-	mux.HandleFunc("GET "+a.cfg.prefix+"/api/playlists", a.ownerOnly(a.playlists))
-	mux.HandleFunc("POST "+a.cfg.prefix+"/api/shortcut", a.ownerOnly(a.shortcut))
-	mux.HandleFunc("POST "+a.cfg.prefix+"/shuffle", a.shuffle)
-	mux.HandleFunc("POST "+a.cfg.prefix+"/shuffle/copy", a.ownerOnly(a.playlistJob(makeShuffledCopy)))
-	mux.HandleFunc("POST "+a.cfg.prefix+"/shuffle/fast", a.ownerOnly(a.playlistJob(fastReorderOriginal)))
-	mux.HandleFunc("GET "+a.cfg.prefix+"/shuffle/status/{job}", a.shuffleStatus)
-	mux.HandleFunc("POST "+a.cfg.prefix+"/shuffle/status/{job}/cancel", a.cancelShuffle)
-	mux.HandleFunc("POST "+a.cfg.prefix+"/shuffle/status/{job}/discard", a.ownerOnly(a.discardFastJob))
+	mux.HandleFunc("POST "+a.cfg.prefix+"/auth/logout", a.logout)
+	route := func(pattern string, sessionRequired bool, handle func(*appServer, http.ResponseWriter, *http.Request)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			worker := a.accountFor(r)
+			if sessionRequired && !worker.signedIn(r) {
+				fail(w, http.StatusUnauthorized, "owner_required", "Sign in with Spotify on the setup page.")
+				return
+			}
+			handle(worker, w, r)
+		})
+	}
+	route("GET "+a.cfg.prefix+"/api/session", false, (*appServer).session)
+	route("GET "+a.cfg.prefix+"/api/playlists", true, (*appServer).playlists)
+	route("POST "+a.cfg.prefix+"/api/shortcut", true, (*appServer).shortcut)
+	route("POST "+a.cfg.prefix+"/shuffle", false, (*appServer).shuffle)
+	route("POST "+a.cfg.prefix+"/shuffle/copy", true, playlistJob(makeShuffledCopy))
+	route("POST "+a.cfg.prefix+"/shuffle/fast", true, playlistJob(fastReorderOriginal))
+	route("GET "+a.cfg.prefix+"/shuffle/status/{job}", false, (*appServer).shuffleStatus)
+	route("POST "+a.cfg.prefix+"/shuffle/status/{job}/cancel", false, (*appServer).cancelShuffle)
+	route("POST "+a.cfg.prefix+"/shuffle/status/{job}/discard", true, (*appServer).discardFastJob)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
@@ -157,23 +172,18 @@ func (a *appServer) signedIn(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	expiry, signature, ok := strings.Cut(cookie.Value, ".")
+	value, ok := strings.CutPrefix(cookie.Value, a.prefix)
+	if !ok {
+		return false
+	}
+	expiry, signature, ok := strings.Cut(value, ".")
 	unix, err := strconv.ParseInt(expiry, 10, 64)
 	return ok && err == nil && time.Now().Unix() < unix && sameSecret(signature, a.sign("spotify-session:"+expiry))
 }
 
-func (a *appServer) ownerOnly(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.signedIn(r) {
-			fail(w, http.StatusUnauthorized, "owner_required", "Sign in with Spotify on the setup page.")
-			return
-		}
-		next(w, r)
-	}
-}
-
 func (a *appServer) session(w http.ResponseWriter, r *http.Request) {
 	response := struct {
+		UserID    string       `json:"user_id,omitempty"`
 		SignedIn  bool         `json:"signed_in"`
 		Connected bool         `json:"connected"`
 		LoginURL  string       `json:"login_url"`
@@ -188,6 +198,9 @@ func (a *appServer) session(w http.ResponseWriter, r *http.Request) {
 		writeUpstreamError(w, err)
 		return
 	}
+	a.spotify.mu.Lock()
+	response.UserID = a.spotify.userID
+	a.spotify.mu.Unlock()
 	response.SignedIn = true
 	response.Connected = err == nil
 	a.jobMu.Lock()
@@ -202,13 +215,13 @@ func (a *appServer) session(w http.ResponseWriter, r *http.Request) {
 func (a *appServer) setSession(w http.ResponseWriter) {
 	const lifetime = 30 * 24 * time.Hour
 	expiry := strconv.FormatInt(time.Now().Add(lifetime).Unix(), 10)
-	a.setCookie(w, sessionCookie, expiry+"."+a.sign("spotify-session:"+expiry), int(lifetime/time.Second))
+	a.setCookie(w, sessionCookie, a.prefix+expiry+"."+a.sign("spotify-session:"+expiry), int(lifetime/time.Second))
 }
 
 func (a *appServer) login(w http.ResponseWriter, r *http.Request) {
 	state := rand.Text()
 	a.setCookie(w, oauthCookie, state, 600)
-	http.Redirect(w, r, a.spotify.oauthConfig().AuthCodeURL(state), http.StatusFound)
+	http.Redirect(w, r, a.spotify.oauthConfig().AuthCodeURL(state, oauth2.SetAuthURLParam("show_dialog", "true")), http.StatusFound)
 }
 
 func (a *appServer) callback(w http.ResponseWriter, r *http.Request) {
@@ -223,22 +236,18 @@ func (a *appServer) callback(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "authorization_declined", "Spotify connection was declined or expired.")
 		return
 	}
-	if !a.edit.TryLock() {
-		fail(w, http.StatusConflict, "shuffle_running", "Wait for the current shuffle, then reconnect Spotify.")
+	worker, err := a.connectAccount(r.Context(), query.Get("code"))
+	if hasStatus(err, http.StatusForbidden) {
+		a.setCookie(w, sessionCookie, "", -1)
+		http.Redirect(w, r, a.cfg.prefix+"/#spotify-access-denied", http.StatusSeeOther)
 		return
 	}
-	defer a.edit.Unlock()
-	switch err := a.spotify.connect(r.Context(), query.Get("code")); {
-	case errors.Is(err, errWrongAccount):
-		fail(w, http.StatusForbidden, "spotify_account_not_allowed", err.Error())
-	case errors.Is(err, errOwnerUnconfigured):
-		fail(w, http.StatusServiceUnavailable, "spotify_owner_unconfigured", err.Error())
-	case err != nil:
+	if err != nil {
 		writeUpstreamError(w, err)
-	default:
-		a.setSession(w)
-		http.Redirect(w, r, a.cfg.prefix+"/", http.StatusSeeOther)
+		return
 	}
+	worker.setSession(w)
+	http.Redirect(w, r, a.cfg.prefix+"/", http.StatusSeeOther)
 }
 
 func (a *appServer) playlists(w http.ResponseWriter, r *http.Request) {
@@ -253,6 +262,11 @@ func (a *appServer) playlists(w http.ResponseWriter, r *http.Request) {
 		writeUpstreamError(w, err)
 		return
 	}
+	user, err := a.spotify.playlistUser(ctx)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
 	// Filter only the picker. Backup discovery still needs the full library.
 	backupIDs := make(map[string]bool)
 	if state, err := a.spotify.loadFastState(); err == nil {
@@ -264,7 +278,7 @@ func (a *appServer) playlists(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows = slices.DeleteFunc(rows, func(row libraryPlaylist) bool {
-		return backupIDs[row.ID] || strings.HasSuffix(strings.TrimSpace(row.Name), backupSuffix)
+		return row.ownerID != user || backupIDs[row.ID] || strings.HasSuffix(strings.TrimSpace(row.Name), backupSuffix)
 	})
 	jsonResponse(w, http.StatusOK, map[string]any{"playlists": rows})
 }
@@ -290,7 +304,7 @@ func (a *appServer) shortcut(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonResponse(w, http.StatusOK, map[string]string{
 		"url": a.cfg.base + "/shuffle", "method": http.MethodPost, "playlist_id": id,
-		"authorization": "Bearer " + a.sign("reorder-shortcut:"+id),
+		"authorization": "Bearer " + a.prefix + a.sign("reorder-shortcut:"+id),
 		"prefer":        "respond-async",
 	})
 }
@@ -300,11 +314,11 @@ func (a *appServer) canShuffle(r *http.Request, id string) bool {
 		return true
 	}
 	scheme, key, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	return strings.EqualFold(scheme, "Bearer") && sameSecret(key, a.sign("reorder-shortcut:"+id))
+	return strings.EqualFold(scheme, "Bearer") && sameSecret(key, a.prefix+a.sign("reorder-shortcut:"+id))
 }
 
-func (a *appServer) playlistJob(mode shuffleMode) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func playlistJob(mode shuffleMode) func(*appServer, http.ResponseWriter, *http.Request) {
+	return func(a *appServer, w http.ResponseWriter, r *http.Request) {
 		id, ok := playlistID(w, r)
 		if !ok || !a.lockShuffle(w) {
 			return

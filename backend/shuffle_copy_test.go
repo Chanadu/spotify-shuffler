@@ -34,7 +34,7 @@ func TestShuffledCopyJob(t *testing.T) {
 			app := testApp(t, func(r *http.Request) (*http.Response, error) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == sourcePath:
-					return upstream(http.StatusOK, fmt.Sprintf(`{"name":"Library","snapshot_id":"original","items":{"total":%d}}`, total))
+					return upstream(http.StatusOK, fmt.Sprintf(`{"name":"Library","snapshot_id":"original","owner":{"id":"me"},"items":{"total":%d}}`, total))
 				case r.Method == http.MethodGet && r.URL.Path == sourcePath+"/items":
 					offset, err := strconv.Atoi(r.URL.Query().Get("offset"))
 					if err != nil || offset != reads*100 || offset >= total || r.URL.Query().Get("limit") != "100" {

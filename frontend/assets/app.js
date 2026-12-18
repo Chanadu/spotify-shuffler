@@ -19,7 +19,8 @@ const dateTime = new Intl.DateTimeFormat(document.documentElement.lang, {
   dateStyle: "medium",
   timeStyle: "medium",
 });
-const jobKey = `shuffle-job:${location.pathname}`;
+const signOut = element("sign-out");
+let jobKey;
 
 let playlists = [];
 let runningShuffle = null;
@@ -85,6 +86,7 @@ function updateControls() {
   const tooShort = selected?.track_count != null && selected.track_count < 2;
   const busy = runningShuffle !== null || makingShortcut;
   playlistList.disabled = busy;
+  signOut.disabled = busy;
   const mode = modes.querySelector(":checked").value;
   element("actions").hidden = !selected && !runningShuffle && element("picker-message").hidden;
   element("selection").hidden = !selected;
@@ -192,11 +194,17 @@ async function loadApp() {
   try {
     const session = await request("api/session", { signal });
     element("connect").href = session.login_url;
+    jobKey = `shuffle-job:${location.pathname}:${session.user_id ?? "legacy"}`;
+    signOut.hidden = !session.signed_in;
+    element("account-name").hidden = !session.signed_in;
+    element("account-name").textContent = session.user_id || "";
     if (!session.signed_in || !session.connected) {
       const message = location.hash === "#spotify-sign-in-retry"
         ? "Spotify sign-in expired or was interrupted. Try signing in again."
         : "";
-      showSetup(session.signed_in ? "connect" : "sign-in", message);
+      showSetup(session.signed_in ? "connect" : "sign-in", location.hash === "#spotify-access-denied"
+        ? "Spotify denied access. Ask the app owner to add your Spotify email on the dashboard’s User Management page."
+        : message);
       return;
     }
 
@@ -388,6 +396,19 @@ async function runShuffle(startJob, mode = "original") {
     updateControls();
   }
 }
+
+signOut.addEventListener("click", async () => {
+  signOut.disabled = true;
+  try {
+    await request("auth/logout", { body: {} });
+    saveJob(null);
+    history.replaceState(null, "", location.pathname);
+    location.reload();
+  } catch (error) {
+    signOut.disabled = false;
+    handleError(error, picker.hidden ? "setup-message" : "picker-message");
+  }
+});
 
 element("retry").addEventListener("click", loadApp);
 playlistList.addEventListener("change", () => {

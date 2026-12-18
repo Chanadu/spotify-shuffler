@@ -15,11 +15,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-var (
-	errDisconnected      = errors.New("Sign in with Spotify again from the setup page.")
-	errWrongAccount      = errors.New("Sign in with the Spotify account linked to this shuffler.")
-	errOwnerUnconfigured = errors.New("Set SPOTIFY_OWNER_ACCOUNT_ID on the server to enable Spotify sign-in.")
-)
+var errDisconnected = errors.New("Sign in with Spotify again from the setup page.")
 
 const (
 	spotifyAPI      = "https://api.spotify.com/v1"
@@ -32,6 +28,7 @@ type spotifyClient struct {
 
 	mu        sync.Mutex
 	token     oauth2.Token
+	userID    string
 	accountID string
 }
 
@@ -74,74 +71,35 @@ func safeTokenError(err error) error {
 	return err
 }
 
-func (s *spotifyClient) connect(ctx context.Context, code string) error {
-	expected, err := s.expectedAccountID(ctx)
-	if err != nil {
-		return err
-	}
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, s.http)
-	access, err := s.oauthConfig().Exchange(ctx, code)
-	if err != nil {
-		return safeTokenError(err)
-	}
-	accountID, err := s.profileAccountID(ctx, access.AccessToken)
-	if err != nil {
-		return err
-	}
-	if accountID != expected {
-		return errWrongAccount
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.storeToken(access, true, accountID)
+type spotifyProfile struct {
+	AccountID string `json:"account_id"`
+	ID        string `json:"id"`
 }
 
-func (s *spotifyClient) expectedAccountID(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	accountID := s.accountID
-	s.mu.Unlock()
-	if accountID != "" {
-		return accountID, nil
-	}
-	// Existing installations can prove ownership with the refresh token they already saved.
-	access, err := s.accessToken(ctx, "")
-	if errors.Is(err, errDisconnected) {
-		if s.cfg.ownerAccountID != "" {
-			return s.cfg.ownerAccountID, nil
-		}
-		return "", errOwnerUnconfigured
-	}
-	if err != nil {
-		return "", err
-	}
-	return s.profileAccountID(ctx, access)
-}
-
-func (s *spotifyClient) profileAccountID(ctx context.Context, access string) (string, error) {
-	var profile struct {
-		AccountID string `json:"account_id"`
-	}
+func (s *spotifyClient) profile(ctx context.Context, access string) (spotifyProfile, error) {
+	var profile spotifyProfile
 	if err := s.apiRequest(ctx, access, http.MethodGet, "/me", nil, &profile); err != nil {
-		return "", err
+		return profile, err
 	}
-	if profile.AccountID == "" {
-		return "", errors.New("Spotify returned a profile without an account ID")
+	if profile.AccountID == "" || profile.ID == "" {
+		return profile, errors.New("Spotify returned an incomplete profile")
 	}
-	return profile.AccountID, nil
+	return profile, nil
 }
 
 // The caller holds s.mu while replacing the cached token.
-func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool, accountID string) error {
+func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool, accountID, userID string) error {
 	if !token.Expiry.After(time.Now()) || token.RefreshToken == "" {
 		return errors.New("Spotify returned an incomplete token")
 	}
 	if persist {
-		if err := writeState(s.cfg.stateFile, diskState{RefreshToken: token.RefreshToken, AccountID: accountID}); err != nil {
+		if err := writeState(s.cfg.stateFile, diskState{RefreshToken: token.RefreshToken, AccountID: accountID, UserID: userID}); err != nil {
 			return err
 		}
 	}
 	s.token = *token
 	s.accountID = accountID
+	s.userID = userID
 	return nil
 }
 
@@ -165,7 +123,7 @@ func (s *spotifyClient) accessToken(ctx context.Context, rejected string) (strin
 		}
 		return "", safeTokenError(err)
 	}
-	if err := s.storeToken(access, access.RefreshToken != s.token.RefreshToken, s.accountID); err != nil {
+	if err := s.storeToken(access, access.RefreshToken != s.token.RefreshToken, s.accountID, s.userID); err != nil {
 		return "", err
 	}
 	return access.AccessToken, nil

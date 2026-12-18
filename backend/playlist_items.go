@@ -16,15 +16,23 @@ var spotifyItemURI = regexp.MustCompile(`^spotify:(track|episode):[A-Za-z0-9]{22
 
 type playlistDetails struct {
 	playlistSnapshot
+	Owner struct{ ID string }
 	Name  string
 	Items struct{ Total *int }
 }
 
 func (s *spotifyClient) readPlaylistDetails(ctx context.Context, path string) (playlistDetails, error) {
 	var playlist playlistDetails
-	fields := url.Values{"fields": {"name,snapshot_id,items(total)"}}
+	fields := url.Values{"fields": {"name,snapshot_id,items(total),owner(id)"}}
 	if err := s.api(ctx, http.MethodGet, path+"?"+fields.Encode(), nil, &playlist); err != nil {
 		return playlist, err
+	}
+	user, err := s.playlistUser(ctx)
+	if err != nil {
+		return playlist, err
+	}
+	if playlist.Owner.ID != user {
+		return playlist, &shuffleError{http.StatusForbidden, "playlist_not_owned", "Choose a playlist you own."}
 	}
 	if playlist.Items.Total == nil || playlist.ID == "" {
 		return playlist, &shuffleError{http.StatusForbidden, "playlist_unavailable", "Spotify did not provide this playlist’s items."}

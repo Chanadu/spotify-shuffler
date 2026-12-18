@@ -74,7 +74,7 @@ func TestFastShuffleJob(t *testing.T) {
 				backupSnapshot := strconv.Itoa(backupVersion)
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == sourcePath:
-					return reply(200, map[string]any{"name": "Library", "snapshot_id": sourceSnapshot, "items": map[string]int{"total": len(source)}})
+					return reply(200, map[string]any{"name": "Library", "snapshot_id": sourceSnapshot, "owner": map[string]string{"id": "me"}, "items": map[string]int{"total": len(source)}})
 				case r.Method == http.MethodGet && r.URL.Path == "/v1/me/playlists":
 					libraryPages++
 					if scenario == "lookup failed" {
@@ -107,7 +107,7 @@ func TestFastShuffleJob(t *testing.T) {
 					}
 					return upstream(200, "")
 				case r.Method == http.MethodGet && r.URL.Path == oldPath:
-					return reply(200, map[string]any{"name": "Library — Backup", "public": false, "snapshot_id": "old", "items": map[string]int{"total": len(copyable)}})
+					return reply(200, map[string]any{"name": "Library — Backup", "public": false, "snapshot_id": "old", "owner": map[string]string{"id": "me"}, "items": map[string]int{"total": len(copyable)}})
 				case r.Method == http.MethodPost && r.URL.Path == "/v1/me/playlists":
 					creates++
 					var create struct {
@@ -125,7 +125,7 @@ func TestFastShuffleJob(t *testing.T) {
 							sourceVersion++
 						}
 					}
-					return reply(200, map[string]any{"name": "Library — Backup", "public": scenario == "public backup", "snapshot_id": backupSnapshot, "items": map[string]int{"total": len(backup)}})
+					return reply(200, map[string]any{"name": "Library — Backup", "public": scenario == "public backup", "snapshot_id": backupSnapshot, "owner": map[string]string{"id": "me"}, "items": map[string]int{"total": len(backup)}})
 				case r.Method == http.MethodGet && (r.URL.Path == sourcePath+"/items" || r.URL.Path == backupPath+"/items" || r.URL.Path == oldPath+"/items"):
 					items := source
 					if r.URL.Path == sourcePath+"/items" {
@@ -415,9 +415,9 @@ func TestFastShuffleRecoversAfterRestart(t *testing.T) {
 			app := testApp(t, func(r *http.Request) (*http.Response, error) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == sourcePath:
-					return upstream(200, fmt.Sprintf(`{"name":"Source","snapshot_id":%q,"items":{"total":%d}}`, version, len(source)))
+					return upstream(200, fmt.Sprintf(`{"name":"Source","snapshot_id":%q,"owner":{"id":"me"},"items":{"total":%d}}`, version, len(source)))
 				case r.Method == http.MethodGet && r.URL.Path == backupPath:
-					return upstream(200, `{"name":"Backup","public":false,"snapshot_id":"backup","items":{"total":2}}`)
+					return upstream(200, `{"name":"Backup","public":false,"snapshot_id":"backup","owner":{"id":"me"},"items":{"total":2}}`)
 				case r.Method == http.MethodGet && r.URL.Path == sourcePath+"/items":
 					entries := make([]map[string]any, 0, len(source))
 					for _, item := range source {
