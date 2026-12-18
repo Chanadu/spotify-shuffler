@@ -17,23 +17,25 @@ import (
 )
 
 type config struct {
-	base         string
-	prefix       string
-	secure       bool
-	listen       string
-	stateFile    string
-	ownerKey     string
-	clientID     string
-	clientSecret string
+	base           string
+	prefix         string
+	secure         bool
+	listen         string
+	stateFile      string
+	ownerKey       string
+	ownerAccountID string
+	clientID       string
+	clientSecret   string
 }
 
 func loadConfig() (config, error) {
 	cfg := config{
-		listen:       os.Getenv("SHUFFLE_LISTEN"),
-		stateFile:    os.Getenv("SHUFFLE_STATE_FILE"),
-		ownerKey:     os.Getenv("SHUFFLE_OWNER_KEY"),
-		clientID:     os.Getenv("SPOTIFY_CLIENT_ID"),
-		clientSecret: os.Getenv("SPOTIFY_CLIENT_SECRET"),
+		listen:         os.Getenv("SHUFFLE_LISTEN"),
+		stateFile:      os.Getenv("SHUFFLE_STATE_FILE"),
+		ownerKey:       os.Getenv("SHUFFLE_OWNER_KEY"),
+		ownerAccountID: strings.TrimSpace(os.Getenv("SPOTIFY_OWNER_ACCOUNT_ID")),
+		clientID:       os.Getenv("SPOTIFY_CLIENT_ID"),
+		clientSecret:   os.Getenv("SPOTIFY_CLIENT_SECRET"),
 	}
 	if cfg.listen == "" {
 		cfg.listen = "127.0.0.1:8080"
@@ -61,39 +63,47 @@ func loadConfig() (config, error) {
 
 type diskState struct {
 	RefreshToken string `json:"refresh_token"`
+	AccountID    string `json:"account_id,omitempty"`
 }
 
 func readState(path string) (diskState, error) {
 	var state diskState
+	err := readPrivateJSON(path, &state)
+	return state, err
+}
+
+func readPrivateJSON(path string, value any) error {
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return state, nil
+		return nil
 	}
 	if err != nil {
-		return state, err
+		return err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return state, err
+		return err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
-		return state, errors.New("state file must be a private regular file (chmod 600)")
+		return errors.New("state file must be a private regular file (chmod 600)")
 	}
-	if err := json.NewDecoder(file).Decode(&state); err != nil {
-		return diskState{}, err
-	}
-	return state, nil
+	return json.NewDecoder(file).Decode(value)
 }
 
 func writeState(path string, state diskState) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".shuffle-state-*")
+	return writePrivateJSON(path, state)
+}
+
+func writePrivateJSON(path string, value any) error {
+	dir := filepath.Dir(path)
+	file, err := os.CreateTemp(dir, ".shuffle-state-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	if err := json.NewEncoder(file).Encode(state); err != nil {
+	if err := json.NewEncoder(file).Encode(value); err != nil {
 		return err
 	}
 	if err := file.Sync(); err != nil {
@@ -102,7 +112,15 @@ func writeState(path string, state diskState) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	if err := os.Rename(file.Name(), path); err != nil {
+		return err
+	}
+	directory, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
 }
 
 func main() {
@@ -117,7 +135,7 @@ func main() {
 	app := appServer{
 		cfg: cfg,
 		spotify: &spotifyClient{
-			cfg: cfg, token: oauth2.Token{RefreshToken: state.RefreshToken},
+			cfg: cfg, token: oauth2.Token{RefreshToken: state.RefreshToken}, accountID: state.AccountID,
 			http: &http.Client{
 				Timeout: 15 * time.Second,
 				CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -126,6 +144,7 @@ func main() {
 			},
 		},
 	}
+	app.restoreFastJob()
 	server := &http.Server{
 		Addr: cfg.listen, Handler: app.routes(),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,

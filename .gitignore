@@ -1,4 +1,7 @@
 .env
 shuffle-state.json
+*.fast-shuffle.json
 .shuffle-state-*
 /backend/spotify-shuffler
+
+/client/packages/

@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101e24">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Shuffle">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="assets/manifest.webmanifest">
+  <link rel="icon" href="assets/shuffle.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/shuffle-180.png">
   <title>Shuffle</title>
   <link rel="stylesheet" href="assets/styles.css">
   <script type="module" src="assets/app.js"></script>
@@ -14,47 +21,75 @@
       <span>Shuffle</span>
       <div id="spotify-status" class="spotify-status" role="img" aria-label="Spotify" hidden>
         <img src="assets/spotify.png" alt="" width="26" height="26">
-        <span class="disconnected-mark" aria-hidden="true"></span>
       </div>
     </header>
 
     <section id="setup" class="screen" aria-labelledby="setup-title">
-      <h1 id="setup-title" hidden>Connect Spotify</h1>
+      <h1 id="setup-title" hidden>Spotify Shuffler</h1>
       <p id="loading" role="status">Checking your connection…</p>
       <img id="setup-logo" class="setup-logo" src="assets/spotify.png" alt="" width="76" height="76" hidden>
-      <form id="sign-in" class="actions" hidden>
-        <label for="owner-key">Owner key</label>
-        <input id="owner-key" name="owner_key" type="password" required spellcheck="false" autocapitalize="off">
-        <button class="button primary" type="submit">Sign in</button>
-      </form>
-      <a id="connect" class="button primary" href="auth/login" hidden>Connect Spotify</a>
+      <a id="connect" class="button primary" href="auth/login" hidden>Sign in with Spotify</a>
       <p id="setup-message" class="message" role="alert" hidden></p>
       <button id="retry" class="button secondary" type="button" hidden>Try again</button>
     </section>
 
     <section id="picker" class="screen" aria-labelledby="picker-title" hidden>
-      <h1 id="picker-title">Pick a playlist</h1>
-      <fieldset id="playlists" class="playlists" aria-labelledby="picker-title"></fieldset>
-      <p id="empty" class="message" hidden>Create a playlist in Spotify, then come back to shuffle it.</p>
+      <div class="library">
+        <div class="library-heading">
+          <h1 id="picker-title">Pick a playlist</h1>
+          <span id="playlist-count"></span>
+        </div>
+        <fieldset id="playlists" class="playlists" aria-labelledby="picker-title"></fieldset>
+        <p id="empty" class="message" hidden>No playlists to shuffle. Create a playlist in Spotify, then come back.</p>
+      </div>
 
-      <div class="actions">
+      <section class="actions" id="actions" aria-label="Shuffle controls">
+        <div class="selection" id="selection">
+          <img id="selected-cover" class="cover" src="assets/record.webp" alt="" width="76" height="76">
+          <div class="playlist-details">
+            <h2 id="selected-name"></h2>
+            <span id="selected-count" class="track-count"></span>
+          </div>
+          <button id="shortcut" type="button" title="Add Home Screen Shortcut" aria-label="Add Home Screen Shortcut" disabled>
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 15V3m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2"/>
+            </svg>
+          </button>
+        </div>
         <div id="progress" class="progress" hidden>
           <div class="progress-heading">
-            <label for="shuffle-progress" id="progress-label">Preparing playlist…</label>
+            <label for="shuffle-progress" id="progress-label" role="status">Preparing playlist…</label>
             <span id="progress-percent"></span>
           </div>
           <progress id="shuffle-progress" max="100"></progress>
-          <span id="progress-count" class="muted"></span>
+          <div class="progress-meta">
+            <span id="progress-count"></span>
+            <span id="progress-elapsed" hidden></span>
+          </div>
         </div>
         <p id="picker-message" class="message" role="status" hidden></p>
-        <button id="shuffle" class="button primary" type="button" disabled>Shuffle</button>
-        <button id="shortcut" class="button secondary" type="button" disabled>
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 15V3m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2"/>
-          </svg>
-          Add Home Screen Shortcut
-        </button>
-      </div>
+        <div class="spotify-links">
+          <a id="open-copy" hidden>Open copy in Spotify</a>
+          <a id="open-web" target="_blank" rel="noopener noreferrer">Open in browser</a>
+        </div>
+        <button id="cancel-shuffle" class="button secondary" type="button" hidden>Cancel shuffle</button>
+        <button id="discard-shuffle" class="button secondary" type="button" hidden>Clear paused shuffle</button>
+        <div id="start-controls">
+          <fieldset class="modes" id="modes" aria-label="Shuffle method">
+            <label><input type="radio" name="method" value="fast" checked>
+              <svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Fast</label>
+            <label><input type="radio" name="method" value="original">
+              <svg viewBox="0 0 24 24"><path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4"/></svg>Move</label>
+            <label><input type="radio" name="method" value="copy">
+              <svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16H3V5q0-2 2-2h11v2"/></svg>Copy</label>
+          </fieldset>
+          <p id="method-hint"></p>
+          <button id="start-shuffle" class="button primary" type="button" aria-describedby="method-hint" disabled>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3-1 4-2.5M15 8c1-1.5 2-2 4-2h2m-3-3 3 3-3 3"/></svg>
+            <span id="start-label">Fast shuffle original</span>
+          </button>
+        </div>
+      </section>
     </section>
   </main>
 

@@ -15,7 +15,11 @@ import (
 	"golang.org/x/oauth2"
 )
 
-var errDisconnected = errors.New("Connect Spotify again from the setup page.")
+var (
+	errDisconnected      = errors.New("Sign in with Spotify again from the setup page.")
+	errWrongAccount      = errors.New("Sign in with the Spotify account linked to this shuffler.")
+	errOwnerUnconfigured = errors.New("Set SPOTIFY_OWNER_ACCOUNT_ID on the server to enable Spotify sign-in.")
+)
 
 const (
 	spotifyAPI      = "https://api.spotify.com/v1"
@@ -26,13 +30,15 @@ type spotifyClient struct {
 	cfg  config
 	http *http.Client
 
-	mu    sync.Mutex
-	token oauth2.Token
+	mu        sync.Mutex
+	token     oauth2.Token
+	accountID string
 }
 
 type spotifyError struct {
-	status     int
-	retryAfter time.Duration
+	status        int
+	retryAfter    time.Duration
+	quotaExceeded bool
 }
 
 func (e *spotifyError) Error() string {
@@ -69,27 +75,73 @@ func safeTokenError(err error) error {
 }
 
 func (s *spotifyClient) connect(ctx context.Context, code string) error {
+	expected, err := s.expectedAccountID(ctx)
+	if err != nil {
+		return err
+	}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, s.http)
 	access, err := s.oauthConfig().Exchange(ctx, code)
 	if err != nil {
 		return safeTokenError(err)
 	}
+	accountID, err := s.profileAccountID(ctx, access.AccessToken)
+	if err != nil {
+		return err
+	}
+	if accountID != expected {
+		return errWrongAccount
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.storeToken(access, true)
+	return s.storeToken(access, true, accountID)
+}
+
+func (s *spotifyClient) expectedAccountID(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	accountID := s.accountID
+	s.mu.Unlock()
+	if accountID != "" {
+		return accountID, nil
+	}
+	// Existing installations can prove ownership with the refresh token they already saved.
+	access, err := s.accessToken(ctx, "")
+	if errors.Is(err, errDisconnected) {
+		if s.cfg.ownerAccountID != "" {
+			return s.cfg.ownerAccountID, nil
+		}
+		return "", errOwnerUnconfigured
+	}
+	if err != nil {
+		return "", err
+	}
+	return s.profileAccountID(ctx, access)
+}
+
+func (s *spotifyClient) profileAccountID(ctx context.Context, access string) (string, error) {
+	var profile struct {
+		AccountID string `json:"account_id"`
+	}
+	if err := s.apiRequest(ctx, access, http.MethodGet, "/me", nil, &profile); err != nil {
+		return "", err
+	}
+	if profile.AccountID == "" {
+		return "", errors.New("Spotify returned a profile without an account ID")
+	}
+	return profile.AccountID, nil
 }
 
 // The caller holds s.mu while replacing the cached token.
-func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool) error {
+func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool, accountID string) error {
 	if !token.Expiry.After(time.Now()) || token.RefreshToken == "" {
 		return errors.New("Spotify returned an incomplete token")
 	}
 	if persist {
-		if err := writeState(s.cfg.stateFile, diskState{RefreshToken: token.RefreshToken}); err != nil {
+		if err := writeState(s.cfg.stateFile, diskState{RefreshToken: token.RefreshToken, AccountID: accountID}); err != nil {
 			return err
 		}
 	}
 	s.token = *token
+	s.accountID = accountID
 	return nil
 }
 
@@ -113,7 +165,7 @@ func (s *spotifyClient) accessToken(ctx context.Context, rejected string) (strin
 		}
 		return "", safeTokenError(err)
 	}
-	if err := s.storeToken(access, access.RefreshToken != s.token.RefreshToken); err != nil {
+	if err := s.storeToken(access, access.RefreshToken != s.token.RefreshToken, s.accountID); err != nil {
 		return "", err
 	}
 	return access.AccessToken, nil
@@ -135,9 +187,18 @@ func (s *spotifyClient) apiRequest(ctx context.Context, access, method, path str
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-		return &spotifyError{status: resp.StatusCode, retryAfter: time.Duration(seconds) * time.Second}
+		upstream := &spotifyError{status: resp.StatusCode, retryAfter: time.Duration(seconds) * time.Second}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			var body struct {
+				Error struct{ Reason string }
+			}
+			if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&body) == nil {
+				upstream.quotaExceeded = body.Error.Reason == "QUOTA_EXCEEDED"
+			}
+		}
+		return upstream
 	}
-	if resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent || out == nil {
 		return nil
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out)
@@ -165,7 +226,11 @@ func (s *spotifyClient) api(ctx context.Context, method, path string, payload, o
 			continue
 		}
 		var limit *spotifyError
-		if !errors.As(err, &limit) || limit.status != http.StatusTooManyRequests || limit.retryAfter <= 0 {
+		if !errors.As(err, &limit) || limit.status != http.StatusTooManyRequests ||
+			limit.retryAfter <= 0 || limit.quotaExceeded {
+			return err
+		}
+		if deadline, ok := ctx.Deadline(); ok && limit.retryAfter >= time.Until(deadline) {
 			return err
 		}
 		rejected, canRefresh = "", false
@@ -182,12 +247,14 @@ type libraryPlaylist struct {
 	Name       string `json:"name"`
 	ImageURL   string `json:"image_url,omitempty"`
 	TrackCount *int   `json:"track_count"`
+	ownerID    string
 }
 
 func (s *spotifyClient) library(ctx context.Context) ([]libraryPlaylist, error) {
 	type playlist struct {
 		ID     string
 		Name   string
+		Owner  struct{ ID string }
 		Items  struct{ Total *int }
 		Images []struct{ URL string }
 	}
@@ -205,7 +272,8 @@ func (s *spotifyClient) library(ctx context.Context) ([]libraryPlaylist, error) 
 			if !spotifyID.MatchString(item.ID) {
 				continue
 			}
-			entry := libraryPlaylist{ID: item.ID, Name: item.Name, TrackCount: item.Items.Total}
+			entry := libraryPlaylist{ID: item.ID, Name: item.Name, TrackCount: item.Items.Total,
+				ownerID: item.Owner.ID}
 			if len(item.Images) > 0 {
 				entry.ImageURL = item.Images[0].URL
 			}
