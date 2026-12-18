@@ -19,11 +19,11 @@ Keep the source and backup untouched while the job runs. Spotify records new dat
 Both versions use the same running Shuffler server. Use its HTTPS address including the path prefix. A loopback address on your phone points to the phone itself. Deploy the updated server to pick up changes to the embedded web app. No Spotify credentials belong in the IPA.
 
 - **Home Screen web app** — Open the server in Safari, tap Share, then Add to Home Screen. Enable Open as Web App if prompted. The web app caches only its public interface. Sign-in, playlist loading and shuffling require a connection. The separate Apple Shortcut runs a shuffle directly.
-- **SideStore** — Download the **Shuffle-iOS** artifact from a successful **Shuffle iPhone IPA** GitHub Actions run and unzip it. Import `Shuffle.ipa` into SideStore on iOS 16 or newer for signing and installation. Enter the server URL when prompted. Tap Server to change it. The app loads the hosted interface and uses its own sign-in session.
+- **SideStore** — [Download Shuffle.ipa](https://github.com/Chanadu/spotify-shuffler/releases/download/ios-preview/Shuffle.ipa) and import it into SideStore on iOS 16 or newer for signing and installation. Enter the server URL when prompted. Tap Server to change it. The app loads the hosted interface and uses its own sign-in session.
 
 The copy and backup links request the Spotify app. On the web, choose **Open in browser** if the Spotify app is unavailable. The iPhone client also recognizes older Spotify playlist website links and tries the app first.
 
-The iOS workflow builds the Swift client on macOS when its files change on `main` or `codex/ios-preview`. It uploads an ad hoc signed device build as an Actions artifact. No Apple signing credentials are stored in the repository.
+Every push to `main` builds the Swift client on macOS. Successful builds update the [iOS preview release](https://github.com/Chanadu/spotify-shuffler/releases/tag/ios-preview) at the same download URL. The workflow also keeps the ad hoc signed device build as an Actions artifact. No Apple signing credentials are stored in the repository.
 
 ## Run on the Pi
 

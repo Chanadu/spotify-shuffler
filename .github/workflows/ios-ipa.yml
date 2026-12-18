@@ -3,10 +3,7 @@ name: Shuffle iPhone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main, codex/ios-preview]
-    paths:
-      - '.github/workflows/ios-ipa.yml'
-      - 'deploy/ios/**'
+    branches: [main]
 
 permissions:
   contents: read
@@ -26,3 +23,40 @@ jobs:
           name: Shuffle-iOS
           path: client/packages/Shuffle.ipa
           if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: shuffle-ios-preview
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Shuffle-iOS
+      - name: Update the SideStore download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          unzip -tq Shuffle.ipa
+          notes="Download Shuffle.ipa and install with SideStore on iOS 16 or later. Enter your Shuffler server’s HTTPS URL on first launch.
+
+          [Build #$GITHUB_RUN_NUMBER]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) from main at $GITHUB_SHA."
+          if previous=$(gh release view ios-preview --json body --jq .body); then
+            # An older macOS build can finish after a newer one.
+            if [[ $previous =~ Build\ #([0-9]+) ]] && (( BASH_REMATCH[1] > GITHUB_RUN_NUMBER )); then
+              echo "A newer build is already published."
+              exit 0
+            fi
+            gh release upload ios-preview Shuffle.ipa --clobber
+            gh release edit ios-preview --notes "$notes"
+          else
+            gh release create ios-preview Shuffle.ipa --target "$GITHUB_SHA" \
+              --title "Shuffle iOS Preview" --prerelease --latest=false --notes "$notes"
+          fi
