@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           unzip -tq Shuffle.ipa
-          notes="Download Shuffle.ipa and install with SideStore on iOS 16 or later. Enter your Shuffler server’s HTTPS URL on first launch.
+          notes="Download Shuffle.ipa and install with SideStore on iOS 16 or later. Shuffle connects to the server automatically.
 
           [Build #$GITHUB_RUN_NUMBER]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) from main at $GITHUB_SHA."
           if previous=$(gh release view ios-preview --json body --jq .body); then

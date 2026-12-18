@@ -16,10 +16,10 @@ Keep the source and backup untouched while the job runs. Spotify records new dat
 
 ## Install on iPhone
 
-Both versions use the same running Shuffler server. Use its HTTPS address including the path prefix. A loopback address on your phone points to the phone itself. Deploy the updated server to pick up changes to the embedded web app. No Spotify credentials belong in the IPA.
+Both versions use the same running Shuffler server. Deploy the updated server to pick up changes to the embedded web app. No Spotify credentials belong in the IPA.
 
 - **Home Screen web app** — Open the server in Safari, tap Share, then Add to Home Screen. Enable Open as Web App if prompted. The web app caches only its public interface. Sign-in, playlist loading and shuffling require a connection. The separate Apple Shortcut runs a shuffle directly.
-- **SideStore** — [Download Shuffle.ipa](https://github.com/Chanadu/spotify-shuffler/releases/download/ios-preview/Shuffle.ipa) and import it into SideStore on iOS 16 or newer for signing and installation. Enter the server URL when prompted. Tap Server to change it. The app loads the hosted interface and uses its own sign-in session.
+- **SideStore** — [Download Shuffle.ipa](https://github.com/Chanadu/spotify-shuffler/releases/download/ios-preview/Shuffle.ipa) and import it into SideStore on iOS 16 or newer for signing and installation. The app opens the Pi server automatically and uses its own sign-in session. Pull down to reload. To use another server, change `serverURL` in `deploy/ios/Shuffle.swift` and rebuild the IPA.
 
 The copy and backup links request the Spotify app. On the web, choose **Open in browser** if the Spotify app is unavailable. The iPhone client also recognizes older Spotify playlist website links and tries the app first.
 

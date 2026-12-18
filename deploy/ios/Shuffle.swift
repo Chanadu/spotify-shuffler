@@ -12,61 +12,21 @@ private let petrol = UIColor(red: 16/255, green: 30/255, blue: 36/255, alpha: 1)
 private let accent = Color(red: 1, green: 162/255, blue: 84/255)
 
 struct RootView: View {
-    @AppStorage("serverURL") private var server = ""
-    @State private var draft = ""
+    private let serverURL = URL(string: "https://web-pi.tail559d08.ts.net/spotify-shuffle/")!
     @State private var error = ""
-    @State private var reload = UUID()
 
     var body: some View {
         ZStack {
             Color(uiColor: petrol).ignoresSafeArea()
-            if !server.isEmpty, let url = URL(string: server) {
-                VStack(spacing: 0) {
-                    HStack {
-                        Button("Server") { draft = server; server = ""; error = "" }
-                        Spacer()
-                        Text(url.host ?? "").font(.caption).lineLimit(1).foregroundColor(.secondary)
-                        Spacer()
-                        Button { error = ""; reload = UUID() } label: {
-                            Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                        }.accessibilityLabel("Reload")
-                    }.padding(.horizontal)
-                    if error.isEmpty {
-                        PlaylistView(url: url, error: $error).id(reload)
-                    } else {
-                        Spacer()
-                        Text(error).multilineTextAlignment(.center).padding()
-                        Button("Retry") { error = ""; reload = UUID() }
-                        Spacer()
-                    }
-                }
+            if error.isEmpty {
+                PlaylistView(url: serverURL, error: $error)
             } else {
-                VStack(alignment: .leading, spacing: 18) {
-                    Image(systemName: "shuffle").font(.largeTitle).foregroundColor(accent)
-                    Text("Connect to Shuffle").font(.largeTitle.bold())
-                    Text("Enter the HTTPS address of your Shuffler server, including its path.").foregroundColor(.secondary)
-                    TextField("https://example.com/spotify-shuffle/", text: $draft)
-                        .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never)
-                        .autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                    if !error.isEmpty { Text(error).foregroundColor(.red) }
-                    Button(action: connect) {
-                        Text("Connect").bold().frame(maxWidth: .infinity).padding(.vertical, 6)
-                    }.buttonStyle(.borderedProminent).foregroundColor(.black)
-                }.padding(24).frame(maxWidth: 480)
+                VStack {
+                    Text(error).multilineTextAlignment(.center).padding()
+                    Button("Retry") { error = "" }
+                }
             }
         }.tint(accent)
-    }
-
-    func connect() {
-        let address = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: address), url.scheme?.lowercased() == "https",
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.query == nil, url.fragment == nil else {
-            error = "Use an HTTPS address without credentials, a query or a fragment."
-            return
-        }
-        error = ""
-        server = address.hasSuffix("/") ? address : address + "/"
     }
 }
 
@@ -84,6 +44,11 @@ struct PlaylistView: UIViewRepresentable {
         view.backgroundColor = petrol
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.allowsBackForwardNavigationGestures = true
+        let refresh = UIRefreshControl()
+        refresh.addTarget(context.coordinator, action: #selector(Coordinator.reload(_:)), for: .valueChanged)
+        view.scrollView.alwaysBounceVertical = true
+        view.scrollView.refreshControl = refresh
+        context.coordinator.webView = view
         view.load(URLRequest(url: url))
         return view
     }
@@ -91,8 +56,14 @@ struct PlaylistView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        weak var webView: WKWebView?
         let error: Binding<String>
         init(error: Binding<String>) { self.error = error }
+
+        @objc func reload(_ sender: UIRefreshControl) {
+            webView?.reload()
+            sender.endRefreshing()
+        }
 
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
