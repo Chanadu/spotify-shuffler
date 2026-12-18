@@ -12,14 +12,14 @@ private let petrol = UIColor(red: 16/255, green: 30/255, blue: 36/255, alpha: 1)
 private let accent = Color(red: 1, green: 162/255, blue: 84/255)
 
 struct RootView: View {
-    private let serverURL = URL(string: "https://web-pi.tail559d08.ts.net/spotify-shuffle/")!
+    @StateObject private var login = SpotifyLogin()
     @State private var error = ""
 
     var body: some View {
         ZStack {
             Color(uiColor: petrol).ignoresSafeArea()
             if error.isEmpty {
-                PlaylistView(url: serverURL, error: $error)
+                PlaylistView(login: login, error: $error)
             } else {
                 VStack {
                     Text(error).multilineTextAlignment(.center).padding()
@@ -27,14 +27,22 @@ struct RootView: View {
                 }
             }
         }.tint(accent)
+        .onOpenURL { login.handle($0) }
+        .alert("Sign in with Spotify", isPresented: Binding(
+            get: { login.failure != nil }, set: { if !$0 { login.failure = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(login.failure ?? "")
+        }
     }
 }
 
 struct PlaylistView: UIViewRepresentable {
-    let url: URL
+    let login: SpotifyLogin
     @Binding var error: String
 
-    func makeCoordinator() -> Coordinator { Coordinator(error: $error) }
+    func makeCoordinator() -> Coordinator { Coordinator(login: login, error: $error) }
 
     func makeUIView(context: Context) -> WKWebView {
         let view = WKWebView()
@@ -49,7 +57,7 @@ struct PlaylistView: UIViewRepresentable {
         view.scrollView.alwaysBounceVertical = true
         view.scrollView.refreshControl = refresh
         context.coordinator.webView = view
-        view.load(URLRequest(url: url))
+        view.load(URLRequest(url: login.serverURL))
         return view
     }
 
@@ -58,7 +66,11 @@ struct PlaylistView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         weak var webView: WKWebView?
         let error: Binding<String>
-        init(error: Binding<String>) { self.error = error }
+        let login: SpotifyLogin
+        init(login: SpotifyLogin, error: Binding<String>) {
+            self.login = login
+            self.error = error
+        }
 
         @objc func reload(_ sender: UIRefreshControl) {
             webView?.reload()
@@ -68,6 +80,14 @@ struct PlaylistView: UIViewRepresentable {
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let destination = action.request.url else { decisionHandler(.cancel); return }
+            if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame,
+               action.targetFrame?.isMainFrame == true,
+               action.sourceFrame.request.url?.host == login.serverURL.host,
+               destination == login.serverURL.appendingPathComponent("auth/login") {
+                decisionHandler(.cancel)
+                login.start(in: view)
+                return
+            }
             let scheme = destination.scheme?.lowercased()
             if scheme == "spotify" || destination.host?.lowercased() == "open.spotify.com" {
                 decisionHandler(.cancel)

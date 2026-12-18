@@ -84,6 +84,10 @@ func (a *appServer) routes() http.Handler {
 	mux.HandleFunc("GET "+a.cfg.prefix+"/sw.js", frontend.ServeWorker)
 	mux.HandleFunc("GET "+a.cfg.prefix+"/assets/{asset}", frontend.ServeAsset)
 	mux.HandleFunc("GET "+a.cfg.prefix+"/auth/login", a.login)
+	mux.HandleFunc("GET "+a.cfg.prefix+"/auth/ios", func(w http.ResponseWriter, r *http.Request) {
+		jsonResponse(w, http.StatusOK, map[string]string{"client_id": a.cfg.clientID})
+	})
+	mux.HandleFunc("POST "+a.cfg.prefix+"/auth/ios", a.iosLogin)
 	mux.HandleFunc("GET "+a.cfg.prefix+"/auth/callback", a.callback)
 	mux.HandleFunc("POST "+a.cfg.prefix+"/auth/logout", a.logout)
 	route := func(pattern string, sessionRequired bool, handle func(*appServer, http.ResponseWriter, *http.Request)) {
@@ -222,6 +226,37 @@ func (a *appServer) login(w http.ResponseWriter, r *http.Request) {
 	state := rand.Text()
 	a.setCookie(w, oauthCookie, state, 600)
 	http.Redirect(w, r, a.spotify.oauthConfig().AuthCodeURL(state, oauth2.SetAuthURLParam("show_dialog", "true")), http.StatusFound)
+}
+
+// Only accept the native client's JSON POST. Never trust an account ID or
+// access token from the device. Verify the grant and look up its owner at Spotify.
+func (a *appServer) iosLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Origin") != "" || r.Header.Get("X-Shuffle-Client") != "ios" {
+		fail(w, http.StatusForbidden, "invalid_request", "Use the iOS app to sign in.")
+		return
+	}
+	var body struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.RefreshToken) == "" {
+		fail(w, http.StatusBadRequest, "invalid_request", "Missing Spotify authorization.")
+		return
+	}
+	access, err := a.spotify.refresh(r.Context(), body.RefreshToken, true)
+	if err != nil {
+		fail(w, http.StatusUnauthorized, "authorization_failed", "Could not verify Spotify authorization.")
+		return
+	}
+	worker, err := a.connectToken(r.Context(), access, true)
+	if err != nil {
+		writeUpstreamError(w, err)
+		return
+	}
+	worker.setSession(w)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *appServer) callback(w http.ResponseWriter, r *http.Request) {

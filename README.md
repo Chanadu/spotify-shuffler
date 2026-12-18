@@ -16,10 +16,14 @@ Keep the source and backup untouched while the job runs. Spotify records new dat
 
 ## Install on iPhone
 
-Both versions use the same running Shuffler server. Deploy the updated server to pick up changes to the embedded web app. No Spotify credentials belong in the IPA.
+Both versions use the same running Shuffler server. Deploy the updated server to pick up changes to the embedded web app. The Spotify client secret stays on the server.
 
 - **Home Screen web app** — Open the server in Safari, tap Share, then Add to Home Screen. Enable Open as Web App if prompted. The web app caches only its public interface. Sign-in, playlist loading and shuffling require a connection. The separate Apple Shortcut runs a shuffle directly.
-- **SideStore** — [Download Shuffle.ipa](https://github.com/Chanadu/spotify-shuffler/releases/download/ios-preview/Shuffle.ipa) and import it into SideStore on iOS 16 or newer for signing and installation. The app opens the Pi server automatically and uses its own sign-in session. Pull down to reload. To use another server, change `serverURL` in `deploy/ios/Shuffle.swift` and rebuild the IPA.
+- **SideStore** — [Download Shuffle.ipa](https://github.com/Chanadu/spotify-shuffler/releases/download/ios-preview/Shuffle.ipa) and import it into SideStore on iOS 16 or newer for signing and installation. The app opens the Pi server automatically and uses its own sign-in session. Pull down to reload. To use another server, change `serverURL` in `deploy/ios/SpotifyLogin.swift` and rebuild the IPA.
+
+For native sign-in, register `com.chanadu.spotifyshuffler://spotify-login-callback` alongside the HTTPS callback in the Spotify Developer Dashboard. Deploy the updated backend before testing. Tap **Sign in with Spotify** to authorize in Spotify and return to Shuffle. The [Spotify iOS SDK](https://github.com/spotify/ios-sdk/blob/v5.0.1/docs/auth.md) uses system web authentication if Spotify is absent. Older servers return 404 for `GET /auth/ios`, so the IPA keeps using web sign-in until the server is updated.
+
+The SDK uses PKCE. The app sends the refresh token to the configured server over HTTPS. The server verifies the grant with Spotify, checks the profile, and returns a session cookie. Only that cookie enters the web view. The server stores the refresh method alongside each account's token.
 
 The copy and backup links request the Spotify app. On the web, choose **Open in browser** if the Spotify app is unavailable. The iPhone client also recognizes older Spotify playlist website links and tries the app first.
 

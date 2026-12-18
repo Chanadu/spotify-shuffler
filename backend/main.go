@@ -60,6 +60,7 @@ func loadConfig() (config, error) {
 }
 
 type diskState struct {
+	PKCE         bool   `json:"pkce,omitempty"`
 	UserID       string `json:"user_id,omitempty"`
 	RefreshToken string `json:"refresh_token"`
 	AccountID    string `json:"account_id,omitempty"`
@@ -134,7 +135,7 @@ func main() {
 	app := appServer{
 		cfg: cfg,
 		spotify: &spotifyClient{
-			cfg: cfg, token: oauth2.Token{RefreshToken: state.RefreshToken}, accountID: state.AccountID, userID: state.UserID,
+			cfg: cfg, pkce: state.PKCE, token: oauth2.Token{RefreshToken: state.RefreshToken}, accountID: state.AccountID, userID: state.UserID,
 			http: &http.Client{
 				Timeout: 15 * time.Second,
 				CheckRedirect: func(*http.Request, []*http.Request) error {

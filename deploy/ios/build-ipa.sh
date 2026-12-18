@@ -7,6 +7,17 @@ trap 'rm -rf -- "$work"' EXIT
 app="$work/Payload/Shuffle.app"
 icons="$work/Assets.xcassets/AppIcon.appiconset"
 mkdir -p "$app" "$icons" client/packages
+sdk="$work/ios-sdk-5.0.1"
+curl --fail --location --retry 3 https://codeload.github.com/spotify/ios-sdk/tar.gz/refs/tags/v5.0.1 -o "$work/sdk.tar.gz"
+echo "acafc07d35ce3f0bce93cac0031cd1cca1ba7ba6647a3e07e123f2e954ec298b  $work/sdk.tar.gz" | shasum -a 256 -c -
+tar -xzf "$work/sdk.tar.gz" -C "$work"
+frameworks="$sdk/SpotifyiOS.xcframework/ios-arm64"
+mkdir -p "$app/Frameworks"
+framework="$app/Frameworks/SpotifyiOS.framework"
+mkdir -p "$framework"
+cp "$frameworks/SpotifyiOS.framework/"{SpotifyiOS,Info.plist,PrivacyInfo.xcprivacy} "$framework/"
+cp "$sdk/Licenses/MPMessagePack-LICENSE.md" "$app/"
+codesign --force --sign - "$framework"
 cp deploy/ios/AppIcon.png "$icons/"
 cat > "$icons/Contents.json" <<'JSON'
 {"images":[{"filename":"AppIcon.png","platform":"ios","idiom":"universal","size":"1024x1024"}],"info":{"version":1,"author":"xcode"}}
@@ -17,6 +28,11 @@ cat > "$app/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Shuffle</string>
 <key>CFBundleIdentifier</key><string>com.chanadu.spotifyshuffler</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>com.chanadu.spotifyshuffler</string>
+<key>CFBundleURLSchemes</key><array><string>com.chanadu.spotifyshuffler</string></array>
+</dict></array>
+<key>LSApplicationQueriesSchemes</key><array><string>spotify</string></array>
 <key>CFBundleName</key><string>Shuffle</string>
 <key>CFBundleDisplayName</key><string>Shuffle</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -36,14 +52,16 @@ cat > "$app/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 xcrun --sdk iphoneos swiftc -parse-as-library -swift-version 5 -O -target arm64-apple-ios16.0 \
-  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" deploy/ios/Shuffle.swift -o "$app/Shuffle"
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -F "$frameworks" -framework SpotifyiOS \
+  -Xlinker -rpath -Xlinker @executable_path/Frameworks \
+  deploy/ios/SpotifyLogin.swift deploy/ios/Shuffle.swift -o "$app/Shuffle"
 xcrun --sdk iphoneos actool "$work/Assets.xcassets" --compile "$app" --app-icon AppIcon \
   --platform iphoneos --minimum-deployment-target 16.0 --target-device iphone \
   --product-type com.apple.product-type.application --output-partial-info-plist "$work/icons.plist"
 /usr/libexec/PlistBuddy -c "Merge $work/icons.plist" "$app/Info.plist"
 plutil -lint "$app/Info.plist"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 xcrun vtool -show-build "$app/Shuffle"
 (cd "$work" && zip -qry Shuffle.ipa Payload)
 unzip -tq "$work/Shuffle.ipa"

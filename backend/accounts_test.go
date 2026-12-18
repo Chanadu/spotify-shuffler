@@ -166,3 +166,76 @@ func TestSpotifyAccessDenied(t *testing.T) {
 		}
 	}
 }
+
+func TestIOSLoginAndRefreshAfterRestart(t *testing.T) {
+	refreshes := 0
+	transport := func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/token":
+			if err := r.ParseForm(); err != nil {
+				t.Fatal(err)
+			}
+			if r.Header.Get("Authorization") != "" || r.Form.Has("client_secret") || r.Form.Get("client_id") != "test-client" || r.Form.Get("grant_type") != "refresh_token" {
+				t.Fatal("incorrect PKCE refresh credentials")
+			}
+			refreshes++
+			switch r.Form.Get("refresh_token") {
+			case "device":
+				return upstream(200, `{"access_token":"first","refresh_token":"rotated","expires_in":3600}`)
+			case "rotated":
+				return upstream(200, `{"access_token":"second","expires_in":3600}`)
+			}
+		case "/v1/me":
+			if r.Header.Get("Authorization") == "Bearer first" {
+				return upstream(200, `{"account_id":"native","id":"listener"}`)
+			}
+		}
+		t.Fatalf("unexpected upstream request %s", r.URL.Path)
+		return nil, nil
+	}
+	app := testApp(t, transport)
+	cfg := send(t, app, "GET", "/auth/ios", "", nil)
+	if cfg.Code != 200 || strings.TrimSpace(cfg.Body.String()) != `{"client_id":"test-client"}` {
+		t.Fatal("invalid public client configuration")
+	}
+	login := send(t, app, "POST", "/auth/ios", `{"refresh_token":"device"}`, func(r *http.Request) { r.Header.Set("X-Shuffle-Client", "ios") })
+	cookies := login.Result().Cookies()
+	if login.Code != 204 || login.Body.Len() != 0 || len(cookies) != 1 || cookies[0].Name != sessionCookie || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatalf("invalid session response %d", login.Code)
+	}
+	restarted := testApp(t, transport)
+	restarted.cfg.stateFile = app.cfg.stateFile
+	if err := restarted.restoreAccounts(); err != nil {
+		t.Fatal(err)
+	}
+	session := send(t, restarted, "GET", "/api/session", "", func(r *http.Request) { r.AddCookie(cookies[0]) })
+	if session.Code != 200 || !strings.Contains(session.Body.String(), `"connected":true`) || !strings.Contains(session.Body.String(), "listener") || refreshes != 2 {
+		t.Fatalf("session not restored: %s", session.Body.String())
+	}
+}
+
+func TestIOSLoginRejectsUnverifiedRequests(t *testing.T) {
+	calls := 0
+	app := testApp(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		return upstream(400, `{"error":"invalid_grant"}`)
+	})
+	for _, tc := range []struct {
+		client, origin, body string
+		status               int
+	}{
+		{"", "", `{"refresh_token":"bad"}`, 403},
+		{"ios", "https://example.org", `{"refresh_token":"bad"}`, 403},
+		{"ios", "", `{"account_id":"forged","refresh_token":"bad"}`, 400},
+		{"ios", "", `{}`, 400},
+		{"ios", "", `{"refresh_token":"bad"}`, 401},
+	} {
+		reply := send(t, app, "POST", "/auth/ios", tc.body, func(r *http.Request) { r.Header.Set("X-Shuffle-Client", tc.client); r.Header.Set("Origin", tc.origin) })
+		if reply.Code != tc.status || len(reply.Result().Cookies()) != 0 {
+			t.Fatalf("expected %d without cookies, got %d", tc.status, reply.Code)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("unexpected grant attempts: %d", calls)
+	}
+}

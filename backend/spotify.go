@@ -28,6 +28,7 @@ type spotifyClient struct {
 
 	mu        sync.Mutex
 	token     oauth2.Token
+	pkce      bool
 	userID    string
 	accountID string
 }
@@ -88,19 +89,32 @@ func (s *spotifyClient) profile(ctx context.Context, access string) (spotifyProf
 }
 
 // The caller holds s.mu while replacing the cached token.
-func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool, accountID, userID string) error {
+func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool, accountID, userID string, pkce bool) error {
 	if !token.Expiry.After(time.Now()) || token.RefreshToken == "" {
 		return errors.New("Spotify returned an incomplete token")
 	}
 	if persist {
-		if err := writeState(s.cfg.stateFile, diskState{RefreshToken: token.RefreshToken, AccountID: accountID, UserID: userID}); err != nil {
+		if err := writeState(s.cfg.stateFile, diskState{PKCE: pkce, RefreshToken: token.RefreshToken, AccountID: accountID, UserID: userID}); err != nil {
 			return err
 		}
 	}
+	s.pkce = pkce
 	s.token = *token
 	s.accountID = accountID
 	s.userID = userID
 	return nil
+}
+
+// Spotify requires the public client ID in the form for PKCE grants.
+func (s *spotifyClient) refresh(ctx context.Context, token string, pkce bool) (*oauth2.Token, error) {
+	cfg := s.oauthConfig()
+	if pkce {
+		cfg.ClientSecret = ""
+		cfg.Endpoint.AuthStyle = oauth2.AuthStyleInParams
+	}
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, s.http)
+	// A refresh-only seed forces a new access token after expiry or a 401.
+	return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: token}).Token()
 }
 
 func (s *spotifyClient) accessToken(ctx context.Context, rejected string) (string, error) {
@@ -112,10 +126,7 @@ func (s *spotifyClient) accessToken(ctx context.Context, rejected string) (strin
 	if s.token.AccessToken != rejected && time.Until(s.token.Expiry) > 30*time.Second {
 		return s.token.AccessToken, nil
 	}
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, s.http)
-	// A refresh-only seed forces a new access token after expiry or a 401.
-	seed := &oauth2.Token{RefreshToken: s.token.RefreshToken}
-	access, err := s.oauthConfig().TokenSource(ctx, seed).Token()
+	access, err := s.refresh(ctx, s.token.RefreshToken, s.pkce)
 	if err != nil {
 		var upstream *oauth2.RetrieveError
 		if errors.As(err, &upstream) && upstream.ErrorCode == "invalid_grant" {
@@ -123,7 +134,7 @@ func (s *spotifyClient) accessToken(ctx context.Context, rejected string) (strin
 		}
 		return "", safeTokenError(err)
 	}
-	if err := s.storeToken(access, access.RefreshToken != s.token.RefreshToken, s.accountID, s.userID); err != nil {
+	if err := s.storeToken(access, access.RefreshToken != s.token.RefreshToken, s.accountID, s.userID, s.pkce); err != nil {
 		return "", err
 	}
 	return access.AccessToken, nil

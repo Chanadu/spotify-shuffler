@@ -30,7 +30,7 @@ func (a *appServer) newAccount(key string, state diskState) *appServer {
 	cfg.ownerKey = a.sign("account:" + key)
 	return &appServer{cfg: cfg, prefix: key + ".", spotify: &spotifyClient{
 		cfg: cfg, http: a.spotify.http, accountID: state.AccountID, userID: state.UserID,
-		token: oauth2.Token{RefreshToken: state.RefreshToken},
+		pkce: state.PKCE, token: oauth2.Token{RefreshToken: state.RefreshToken},
 	}}
 }
 
@@ -87,6 +87,11 @@ func (a *appServer) connectAccount(ctx context.Context, code string) (*appServer
 	if err != nil {
 		return nil, safeTokenError(err)
 	}
+	return a.connectToken(ctx, access, false)
+}
+
+func (a *appServer) connectToken(ctx context.Context, access *oauth2.Token, pkce bool) (*appServer, error) {
+	s := a.spotify
 	profile, err := s.profile(ctx, access.AccessToken)
 	if err != nil {
 		return nil, err
@@ -124,7 +129,7 @@ func (a *appServer) connectAccount(ctx context.Context, code string) (*appServer
 	client := worker.spotify
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	if err := client.storeToken(access, true, profile.AccountID, profile.ID); err != nil {
+	if err := client.storeToken(access, true, profile.AccountID, profile.ID, pkce); err != nil {
 		return nil, err
 	}
 	return worker, nil
@@ -156,7 +161,7 @@ func (s *spotifyClient) playlistUser(ctx context.Context) (string, error) {
 	if profile.ID == "" || profile.AccountID == "" || (s.accountID != "" && profile.AccountID != s.accountID) {
 		return "", errDisconnected
 	}
-	if err := s.storeToken(&s.token, true, profile.AccountID, profile.ID); err != nil {
+	if err := s.storeToken(&s.token, true, profile.AccountID, profile.ID, s.pkce); err != nil {
 		return "", err
 	}
 	return profile.ID, nil
