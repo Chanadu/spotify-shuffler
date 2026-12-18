@@ -16,13 +16,24 @@ final class SpotifyLogin: NSObject, ObservableObject, SPTSessionManagerDelegate 
     private let callback = URL(string: "com.chanadu.spotifyshuffler://spotify-login-callback")!
     private var endpoint: URL { serverURL.appendingPathComponent("auth/ios") }
     private var manager: SPTSessionManager?
-    private weak var view: WKWebView?
+    weak var view: WKWebView?
+    private var receivedCallback = false
+    private var returnCheck: Task<Void, Never>?
     private let client = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
     @Published var failure: String?
     private var pending = false
 
+    func webSignIn() {
+        manager = nil
+        returnCheck?.cancel()
+        view?.load(URLRequest(url: serverURL.appendingPathComponent("auth/login")))
+    }
+
     func start(in webView: WKWebView) {
         guard !pending else { return }
+        returnCheck?.cancel()
+        manager = nil
+        receivedCallback = false
         pending = true
         view = webView
         Task {
@@ -31,7 +42,7 @@ final class SpotifyLogin: NSObject, ObservableObject, SPTSessionManagerDelegate 
                 let (data, response) = try await client.data(from: endpoint)
                 if (response as? HTTPURLResponse)?.statusCode == 404 {
                     // Keep web sign-in available on older servers.
-                    webView.load(URLRequest(url: serverURL.appendingPathComponent("auth/login")))
+                    webSignIn()
                     return
                 }
                 guard (response as? HTTPURLResponse)?.statusCode == 200,
@@ -49,20 +60,58 @@ final class SpotifyLogin: NSObject, ObservableObject, SPTSessionManagerDelegate 
         }
     }
 
+    // iOS can activate the scene before delivering the URL. Allow time for
+    // both the callback and the SDK's asynchronous PKCE exchange.
+    func checkReturn() {
+        guard let login = manager else { return }
+        returnCheck?.cancel()
+        returnCheck = Task { [weak self, weak login] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard !Task.isCancelled, let self, let login, self.manager === login else { return }
+            self.manager = nil
+            self.failure = self.receivedCallback
+                ? "Spotify returned, but the SDK did not finish authorization."
+                : "Shuffle reopened without a Spotify callback. Check the redirect URI and iOS bundle ID in Spotify settings. Installed ID: " + (Bundle.main.bundleIdentifier ?? "unknown")
+        }
+    }
+
     func handle(_ url: URL) {
-        guard url.scheme == callback.scheme, url.host == callback.host, url.path.isEmpty,
-              url.user == nil, url.password == nil, url.port == nil else { return }
-        _ = manager?.application(UIApplication.shared, open: url, options: [:])
+        guard let login = manager else {
+            failure = "No sign-in was in progress. Start sign-in again from Shuffle."
+            return
+        }
+        guard url.scheme?.lowercased() == callback.scheme, url.host?.lowercased() == callback.host,
+              url.path.isEmpty || url.path == "/", url.user == nil, url.password == nil,
+              url.port == nil else {
+            manager = nil
+            failure = "The Spotify callback did not match the registered Shuffle address."
+            return
+        }
+        receivedCallback = true
+        checkReturn()
+        // Never display the raw callback, which can include an authorization code.
+        let accepted = login.application(UIApplication.shared, open: url, options: [:])
+        if !accepted, manager === login {
+            manager = nil
+            failure = "The Spotify SDK could not read the sign-in callback."
+        }
     }
 
     func sessionManager(manager: SPTSessionManager, didFailWith error: Error) {
         guard manager === self.manager else { return }
         self.manager = nil
-        failure = "Spotify sign-in did not finish. Tap Sign in with Spotify to try again."
+        let code = (error as NSError).code
+        let bundle = Bundle.main.bundleIdentifier ?? "unknown"
+        failure = "Spotify sign-in failed (SDK error \(code)). Check the iOS bundle ID in Spotify settings. Installed ID: \(bundle)"
     }
 
     func sessionManager(manager: SPTSessionManager, didInitiate session: SPTSession) {
-        guard manager === self.manager, let webView = view else { return }
+        guard manager === self.manager else { return }
+        guard let webView = view else {
+            self.manager = nil
+            failure = "The Shuffle page closed during sign-in. Reload and try again."
+            return
+        }
         self.manager = nil
         pending = true
         Task {
@@ -75,17 +124,27 @@ final class SpotifyLogin: NSObject, ObservableObject, SPTSessionManagerDelegate 
                 request.setValue("ios", forHTTPHeaderField: "X-Shuffle-Client")
                 request.httpBody = try JSONEncoder().encode(["refresh_token": session.refreshToken])
                 let (_, response) = try await client.data(for: request)
-                guard let http = response as? HTTPURLResponse,
-                      http.statusCode == 204,
-                      let header = http.value(forHTTPHeaderField: "Set-Cookie"),
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                guard http.statusCode == 204 else {
+                    failure = "The Shuffler server could not verify the Spotify login (HTTP \(http.statusCode))."
+                    return
+                }
+                guard let header = http.value(forHTTPHeaderField: "Set-Cookie"),
                       let cookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header],
                                                       for: endpoint).first,
                       cookie.name == "shuffle_session", cookie.isSecure, cookie.isHTTPOnly,
                       cookie.domain == serverURL.host else {
-                    throw URLError(.badServerResponse)
+                    failure = "The server did not return a valid Shuffle session cookie."
+                    return
                 }
-                await webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
-                webView.load(URLRequest(url: serverURL))
+                let store = webView.configuration.websiteDataStore.httpCookieStore
+                await store.setCookie(cookie)
+                let saved = await store.allCookies()
+                guard saved.contains(where: { $0.name == cookie.name && $0.value == cookie.value && $0.domain == cookie.domain }) else {
+                    failure = "The web view could not save your Shuffle session."
+                    return
+                }
+                webView.load(URLRequest(url: serverURL, cachePolicy: .reloadIgnoringLocalCacheData))
             } catch {
                 failure = "Spotify authorized the app, but Shuffler could not start a session. Try signing in again."
             }

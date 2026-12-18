@@ -12,6 +12,7 @@ private let petrol = UIColor(red: 16/255, green: 30/255, blue: 36/255, alpha: 1)
 private let accent = Color(red: 1, green: 162/255, blue: 84/255)
 
 struct RootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var login = SpotifyLogin()
     @State private var error = ""
 
@@ -27,11 +28,15 @@ struct RootView: View {
                 }
             }
         }.tint(accent)
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { login.checkReturn() }
+        }
         .onOpenURL { login.handle($0) }
         .alert("Sign in with Spotify", isPresented: Binding(
             get: { login.failure != nil }, set: { if !$0 { login.failure = nil } }
         )) {
-            Button("OK", role: .cancel) {}
+            Button("Use web sign-in") { login.webSignIn() }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text(login.failure ?? "")
         }
@@ -57,6 +62,7 @@ struct PlaylistView: UIViewRepresentable {
         view.scrollView.alwaysBounceVertical = true
         view.scrollView.refreshControl = refresh
         context.coordinator.webView = view
+        login.view = view
         view.load(URLRequest(url: login.serverURL))
         return view
     }
