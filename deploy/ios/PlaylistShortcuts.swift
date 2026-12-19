@@ -7,9 +7,11 @@ let shuffleServer = URL(string: "https://web-pi.tail559d08.ts.net/spotify-shuffl
 
 private enum ShortcutError: LocalizedError {
     case storage, signIn, missing, busy, server
+    case failed(String)
 
     var errorDescription: String? {
         switch self {
+        case .failed(let message): return message
         case .storage: return "Unlock your iPhone and try accessing the Shuffle keychain again."
         case .signIn: return "Sign in to Shuffle and add this playlist again."
         case .missing: return "Open Shuffle and add this playlist to Shortcuts first."
@@ -92,7 +94,12 @@ private struct SavedPlaylist {
         let (data, response) = try await client.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 401 || status == 403 { throw ShortcutError.signIn }
-        if status == 409 { throw ShortcutError.busy }
+        if status == 409 {
+            if let failure = try? JSONDecoder().decode(ShuffleStatus.self, from: data), failure.stage == .error {
+                throw ShortcutError.failed(failure.message)
+            }
+            throw ShortcutError.busy
+        }
         guard status == (path == "shuffle" ? 202 : 200) else { throw ShortcutError.server }
         return data
     }
@@ -129,7 +136,7 @@ struct ShufflePlaylistIntent: AppIntent {
         Summary("Shuffle \(\.$playlist)")
     }
 
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> & ShowsSnippetView {
         let deadline = ProcessInfo.processInfo.systemUptime + 21
         let token = try SavedPlaylist.authorization(for: playlist.id)
         let indicator: Progress?
@@ -144,7 +151,8 @@ struct ShufflePlaylistIntent: AppIntent {
         let job = try ShortcutJob(accepted: data, playlistID: playlist.id, server: shuffleServer)
         try job.save()
         let message = try await job.monitor(token: token, indicator: indicator, deadline: deadline)
-        return .result(dialog: "\(playlist.name): \(message)")
+        let output = "\(playlist.name): \(message)"
+        return .result(value: output, dialog: "\(output)", view: Text(output).padding())
     }
 }
 
@@ -172,7 +180,10 @@ private extension ShortcutJob {
                 let update = try JSONDecoder().decode(ShuffleStatus.self, from: data)
                 update.report(to: indicator)
                 last = update.message
+                if update.stage == .error { throw ShortcutError.failed(last) }
                 if update.terminal || deadline == nil { return last }
+            } catch let error as ShortcutError {
+                throw error
             } catch {
                 try Task.checkCancellation()
                 if deadline == nil { return "Could not reach the shuffle status. Try checking again." }
@@ -188,13 +199,15 @@ struct CheckShuffleProgressIntent: AppIntent {
     static var description = IntentDescription("Check the last shuffle started from Shortcuts on this device.")
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let job = ShortcutJob.latest else {
-            return .result(dialog: "No shuffle has started from Shortcuts on this device yet.")
+    func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<String> & ShowsSnippetView {
+        let message: String
+        if let job = ShortcutJob.latest {
+            let token = try SavedPlaylist.authorization(for: job.playlistID)
+            message = try await job.monitor(token: token, indicator: nil, deadline: nil)
+        } else {
+            message = "No shuffle has started from Shortcuts on this device yet."
         }
-        let token = try SavedPlaylist.authorization(for: job.playlistID)
-        let message = try await job.monitor(token: token, indicator: nil, deadline: nil)
-        return .result(dialog: "\(message)")
+        return .result(value: message, dialog: "\(message)", view: Text(message).padding())
     }
 }
 
