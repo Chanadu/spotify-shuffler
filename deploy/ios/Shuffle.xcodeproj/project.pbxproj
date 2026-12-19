@@ -19,6 +19,7 @@
             isa = XCBuildConfiguration;
             name = Release;
             buildSettings = {
+                ALWAYS_SEARCH_USER_PATHS = NO;
                 IPHONEOS_DEPLOYMENT_TARGET = 16.0;
                 SDKROOT = iphoneos;
                 SWIFT_VERSION = 5.0;

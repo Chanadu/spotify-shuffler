@@ -35,7 +35,6 @@ cat > "$work/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>${GITHUB_RUN_NUMBER:-1}</string>
 <key>MinimumOSVersion</key><string>16.0</string>
 <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
-<key>UIDeviceFamily</key><array><integer>1</integer></array>
 <key>LSRequiresIPhoneOS</key><true/>
 <key>UILaunchScreen</key><dict/>
 <key>UISupportedInterfaceOrientations</key><array>

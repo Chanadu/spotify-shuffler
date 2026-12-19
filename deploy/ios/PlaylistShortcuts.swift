@@ -139,8 +139,8 @@ struct ShufflePlaylistIntent: AppIntent {
 struct ShuffleShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: ShufflePlaylistIntent(), phrases: [
-            "Reorder \(\.$playlist) with \(\.applicationName)",
-            "Reorder a playlist with \(\.applicationName)"
+            "Reorder \(\.$playlist) with \(.applicationName)",
+            "Reorder a playlist with \(.applicationName)"
         ], shortTitle: "Shuffle Playlist", systemImageName: "shuffle")
     }
 }
