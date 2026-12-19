@@ -12,17 +12,11 @@ curl --fail --location --retry 3 https://codeload.github.com/spotify/ios-sdk/tar
 echo "acafc07d35ce3f0bce93cac0031cd1cca1ba7ba6647a3e07e123f2e954ec298b  $work/sdk.tar.gz" | shasum -a 256 -c -
 tar -xzf "$work/sdk.tar.gz" -C "$work"
 frameworks="$sdk/SpotifyiOS.xcframework/ios-arm64"
-mkdir -p "$app/Frameworks"
-framework="$app/Frameworks/SpotifyiOS.framework"
-mkdir -p "$framework"
-cp "$frameworks/SpotifyiOS.framework/"{SpotifyiOS,Info.plist,PrivacyInfo.xcprivacy} "$framework/"
-cp "$sdk/Licenses/MPMessagePack-LICENSE.md" "$app/"
-codesign --force --sign - "$framework"
 cp deploy/ios/AppIcon.png "$icons/"
 cat > "$icons/Contents.json" <<'JSON'
 {"images":[{"filename":"AppIcon.png","platform":"ios","idiom":"universal","size":"1024x1024"}],"info":{"version":1,"author":"xcode"}}
 JSON
-cat > "$app/Info.plist" <<PLIST
+cat > "$work/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -51,10 +45,20 @@ cat > "$app/Info.plist" <<PLIST
 </array>
 </dict></plist>
 PLIST
-xcrun --sdk iphoneos swiftc -parse-as-library -swift-version 5 -O -target arm64-apple-ios16.0 \
-  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -F "$frameworks" -framework SpotifyiOS \
-  -Xlinker -rpath -Xlinker @executable_path/Frameworks \
-  deploy/ios/SpotifyLogin.swift deploy/ios/Shuffle.swift -o "$app/Shuffle"
+# Xcode extracts the App Intent and Siri phrases into the app bundle.
+cp -R deploy/ios/Shuffle.xcodeproj "$work/"
+cp deploy/ios/*.swift "$work/"
+ln -s "$frameworks" "$work/Frameworks"
+xcodebuild -project "$work/Shuffle.xcodeproj" -target Shuffle -configuration Release \
+  -sdk iphoneos ARCHS=arm64 CONFIGURATION_BUILD_DIR="$work/products" build
+cp -R "$work/products/Shuffle.app/." "$app/"
+test -s "$app/Metadata.appintents/extract.actionsdata"
+mkdir -p "$app/Frameworks"
+framework="$app/Frameworks/SpotifyiOS.framework"
+mkdir -p "$framework"
+cp "$frameworks/SpotifyiOS.framework/"{SpotifyiOS,Info.plist,PrivacyInfo.xcprivacy} "$framework/"
+cp "$sdk/Licenses/MPMessagePack-LICENSE.md" "$app/"
+codesign --force --sign - "$framework"
 xcrun --sdk iphoneos actool "$work/Assets.xcassets" --compile "$app" --app-icon AppIcon \
   --platform iphoneos --minimum-deployment-target 16.0 --target-device iphone \
   --product-type com.apple.product-type.application --output-partial-info-plist "$work/icons.plist"

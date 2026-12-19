@@ -19,7 +19,7 @@ Keep the source and backup untouched while the job runs. Spotify records new dat
 Both versions use the same running Shuffler server. Deploy the updated server to pick up changes to the embedded web app. The Spotify client secret stays on the server.
 
 - **Home Screen web app** — Open the server in Safari, tap Share, then Add to Home Screen. Enable Open as Web App if prompted. The web app caches only its public interface. Sign-in, playlist loading and shuffling require a connection. The separate Apple Shortcut runs a shuffle directly.
-- **SideStore** — [Download Shuffle.ipa](https://github.com/Chanadu/spotify-shuffler/releases/download/ios-preview/Shuffle.ipa) and import it into SideStore on iOS 16 or newer for signing and installation. The app opens the Pi server automatically and uses its own sign-in session. Pull down to reload. To use another server, change `serverURL` in `deploy/ios/SpotifyLogin.swift` and rebuild the IPA.
+- **SideStore** — [Download Shuffle.ipa](https://github.com/Chanadu/spotify-shuffler/releases/download/ios-preview/Shuffle.ipa) and import it into SideStore on iOS 16 or newer for signing and installation. The app opens the Pi server automatically and uses its own sign-in session. Pull down to reload. To use another server, change `serverURL` in `deploy/ios/PlaylistShortcuts.swift` and rebuild the IPA.
 
 For native sign-in, register `com.chanadu.spotifyshuffler://spotify-login-callback` alongside the HTTPS callback in the Spotify Developer Dashboard. Deploy the updated backend before testing. Tap **Sign in with Spotify** to authorize in Spotify and return to Shuffle. The [Spotify iOS SDK](https://github.com/spotify/ios-sdk/blob/v5.0.1/docs/auth.md) uses system web authentication if Spotify is absent. Older servers return 404 for `GET /auth/ios`, so the IPA keeps using web sign-in until the server is updated.
 
@@ -28,6 +28,14 @@ The SDK uses PKCE. The app sends the refresh token to the configured server over
 The copy and backup links request the Spotify app. On the web, choose **Open in browser** if the Spotify app is unavailable. The iPhone client also recognizes older Spotify playlist website links and tries the app first.
 
 Every push to `main` builds the Swift client on macOS. Successful builds update the [iOS preview release](https://github.com/Chanadu/spotify-shuffler/releases/tag/ios-preview) at the same download URL. The workflow also keeps the ad hoc signed device build as an Actions artifact. No Apple signing credentials are stored in the repository.
+
+### Shuffle a playlist from Shortcuts or Siri
+
+In the IPA, select a playlist and tap the share icon beside its name. Tap **Add to Shortcuts**, then open Shortcuts from the sheet. The **Shuffle Playlist** action uses Move to reorder the original on the server. A successful response means the job started. Playback stays unchanged.
+
+For a Home Screen icon, create a shortcut with that action, choose the saved playlist, then use **Details** and **Add to Home Screen**. Each icon can use a different playlist. You can also say “Reorder Road Trip with Shuffle” for a saved playlist called Road Trip.
+
+Each playlist key stays in the device Keychain and works after sign-out. Unlock the phone to run the action. To remove local access, select the playlist again, tap the share icon and choose **Remove from Shortcuts**. This leaves any Home Screen icons in place. The browser still shows the manual setup steps.
 
 ## Invite other listeners
 

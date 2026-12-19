@@ -2,7 +2,7 @@ import SpotifyiOS
 import SwiftUI
 import WebKit
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
@@ -12,7 +12,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 
 @MainActor
 final class SpotifyLogin: NSObject, ObservableObject, SPTSessionManagerDelegate {
-    let serverURL = URL(string: "https://web-pi.tail559d08.ts.net/spotify-shuffle/")!
+    let serverURL = shuffleServer
     private let callback = URL(string: "com.chanadu.spotifyshuffler://spotify-login-callback")!
     private var endpoint: URL { serverURL.appendingPathComponent("auth/ios") }
     private var manager: SPTSessionManager?

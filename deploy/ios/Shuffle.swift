@@ -14,13 +14,14 @@ private let accent = Color(red: 1, green: 162/255, blue: 84/255)
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var login = SpotifyLogin()
+    @StateObject private var shortcuts = ShortcutSetup()
     @State private var error = ""
 
     var body: some View {
         ZStack {
             Color(uiColor: petrol).ignoresSafeArea()
             if error.isEmpty {
-                PlaylistView(login: login, error: $error)
+                PlaylistView(login: login, shortcuts: shortcuts, error: $error)
             } else {
                 VStack {
                     Text(error).multilineTextAlignment(.center).padding()
@@ -28,6 +29,9 @@ struct RootView: View {
                 }
             }
         }.tint(accent)
+        .sheet(item: $shortcuts.selection) { playlist in
+            ShortcutSheet(setup: shortcuts, playlist: playlist)
+        }
         .onChange(of: scenePhase) { phase in
             if phase == .active { login.checkReturn() }
         }
@@ -45,12 +49,15 @@ struct RootView: View {
 
 struct PlaylistView: UIViewRepresentable {
     let login: SpotifyLogin
+    let shortcuts: ShortcutSetup
     @Binding var error: String
 
     func makeCoordinator() -> Coordinator { Coordinator(login: login, error: $error) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let view = WKWebView()
+        let configuration = WKWebViewConfiguration()
+        shortcuts.install(in: configuration.userContentController)
+        let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.isOpaque = false
