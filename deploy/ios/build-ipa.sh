@@ -44,6 +44,8 @@ cat > "$work/Info.plist" <<PLIST
 </array>
 </dict></plist>
 PLIST
+xcrun --sdk macosx swiftc deploy/ios/ShuffleStatus.swift deploy/ios/tests/main.swift -o "$work/status-tests"
+"$work/status-tests"
 # Xcode extracts the App Intent and Siri phrases into the app bundle.
 cp -R deploy/ios/Shuffle.xcodeproj "$work/"
 cp deploy/ios/*.swift "$work/"

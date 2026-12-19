@@ -31,7 +31,9 @@ Every push to `main` builds the Swift client on macOS. Successful builds update 
 
 ### Shuffle a playlist from Shortcuts or Siri
 
-In the IPA, select a playlist and tap the share icon beside its name. Tap **Add to Shortcuts**, then open Shortcuts from the sheet. The **Shuffle Playlist** action uses Move to reorder the original on the server. A successful response means the job started. Playback stays unchanged.
+In the IPA, select a playlist and tap the share icon beside its name. Tap **Add to Shortcuts**, then open Shortcuts from the sheet. The **Shuffle Playlist** action uses Move to reorder the original on the server. Playback stays unchanged.
+
+On iOS 17 or newer, Shortcuts shows track progress while the action runs. For long playlists the action returns the last known count before iOS ends its background time. The server keeps going even if you stop the shortcut. Use **Check Shuffle Progress** for the latest count or final result without starting another shuffle. This action checks the most recent shortcut run from this device. Starting a different shuffle on the same account can replace the previous status.
 
 For a Home Screen icon, create a shortcut with that action, choose the saved playlist, then use **Details** and **Add to Home Screen**. Each icon can use a different playlist. You can also say “Reorder Road Trip with Shuffle” for a saved playlist called Road Trip.
 

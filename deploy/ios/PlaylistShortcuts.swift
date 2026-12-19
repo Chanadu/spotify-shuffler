@@ -130,9 +130,71 @@ struct ShufflePlaylistIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        let deadline = ProcessInfo.processInfo.systemUptime + 21
         let token = try SavedPlaylist.authorization(for: playlist.id)
-        _ = try await SavedPlaylist.post("shuffle", id: playlist.id, header: "Authorization", value: token)
-        return .result(dialog: "Started shuffling \(playlist.name).")
+        let indicator: Progress?
+        if #available(iOS 17, *) {
+            indicator = progress
+            indicator?.localizedDescription = "Starting shuffle…"
+            indicator?.totalUnitCount = -1
+        } else {
+            indicator = nil
+        }
+        let data = try await SavedPlaylist.post("shuffle", id: playlist.id, header: "Authorization", value: token)
+        let job = try ShortcutJob(accepted: data, playlistID: playlist.id, server: shuffleServer)
+        try job.save()
+        let message = try await job.monitor(token: token, indicator: indicator, deadline: deadline)
+        return .result(dialog: "\(playlist.name): \(message)")
+    }
+}
+
+@available(iOS 17, *)
+extension ShufflePlaylistIntent: ProgressReportingIntent {}
+
+private extension ShortcutJob {
+    // Reserve time for the last request and response before iOS ends the intent.
+    // A stopped shortcut only stops monitoring. The Pi owns the shuffle.
+    func monitor(token: String, indicator: Progress?, deadline: TimeInterval?) async throws -> String {
+        let client = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        defer { client.finishTasksAndInvalidate() }
+        let statusRequest = request(server: shuffleServer, token: token)
+        var last = "Shuffle accepted."
+        while true {
+            try Task.checkCancellation()
+            if let deadline, ProcessInfo.processInfo.systemUptime >= deadline {
+                return "\(last) Use Check Shuffle Progress for an update."
+            }
+            do {
+                let (data, response) = try await client.data(for: statusRequest)
+                let status = (response as? HTTPURLResponse)?.statusCode
+                if status == 404 { return "This shuffle is no longer available on the server." }
+                guard status == 200 else { throw URLError(.badServerResponse) }
+                let update = try JSONDecoder().decode(ShuffleStatus.self, from: data)
+                update.report(to: indicator)
+                last = update.message
+                if update.terminal || deadline == nil { return last }
+            } catch {
+                try Task.checkCancellation()
+                if deadline == nil { return "Could not reach the shuffle status. Try checking again." }
+                indicator?.localizedDescription = "Reconnecting to Shuffler…"
+            }
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+        }
+    }
+}
+
+struct CheckShuffleProgressIntent: AppIntent {
+    static var title: LocalizedStringResource = "Check Shuffle Progress"
+    static var description = IntentDescription("Check the last shuffle started from Shortcuts on this device.")
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let job = ShortcutJob.latest else {
+            return .result(dialog: "No shuffle has started from Shortcuts on this device yet.")
+        }
+        let token = try SavedPlaylist.authorization(for: job.playlistID)
+        let message = try await job.monitor(token: token, indicator: nil, deadline: nil)
+        return .result(dialog: "\(message)")
     }
 }
 
@@ -142,6 +204,9 @@ struct ShuffleShortcuts: AppShortcutsProvider {
             "Reorder \(\.$playlist) with \(.applicationName)",
             "Reorder a playlist with \(.applicationName)"
         ], shortTitle: "Shuffle Playlist", systemImageName: "shuffle")
+        AppShortcut(intent: CheckShuffleProgressIntent(), phrases: [
+            "Check progress in \(.applicationName)"
+        ], shortTitle: "Check Shuffle Progress", systemImageName: "chart.bar")
     }
 }
 

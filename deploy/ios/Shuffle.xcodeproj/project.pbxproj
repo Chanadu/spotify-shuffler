@@ -29,7 +29,7 @@
         };
         A00000000000000000000004 = {
             isa = PBXGroup;
-            children = (B00000000000000000000001, B00000000000000000000002, B00000000000000000000003, B00000000000000000000004);
+            children = (B00000000000000000000001, B00000000000000000000002, B00000000000000000000003, B00000000000000000000005, B00000000000000000000004);
             sourceTree = "<group>";
         };
         A00000000000000000000005 = {
@@ -61,12 +61,14 @@
         A00000000000000000000008 = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (C00000000000000000000001, C00000000000000000000002, C00000000000000000000003);
+            files = (C00000000000000000000001, C00000000000000000000002, C00000000000000000000003, C00000000000000000000005);
             runOnlyForDeploymentPostprocessing = 0;
         };
         B00000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shuffle.swift; sourceTree = "<group>"; };
         B00000000000000000000002 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyLogin.swift; sourceTree = "<group>"; };
         B00000000000000000000003 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistShortcuts.swift; sourceTree = "<group>"; };
+        B00000000000000000000005 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShuffleStatus.swift; sourceTree = "<group>"; };
+        C00000000000000000000005 = { isa = PBXBuildFile; fileRef = B00000000000000000000005; };
         B00000000000000000000004 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = Shuffle.app; sourceTree = BUILT_PRODUCTS_DIR; };
         C00000000000000000000001 = { isa = PBXBuildFile; fileRef = B00000000000000000000001; };
         C00000000000000000000002 = { isa = PBXBuildFile; fileRef = B00000000000000000000002; };
