@@ -164,7 +164,7 @@ func TestOAuthConnectionSurvivesRestart(t *testing.T) {
 		t.Fatalf("saved connection: %+v, %v", saved, err)
 	}
 	app.spotify = &spotifyClient{
-		cfg: app.cfg, token: oauth2.Token{RefreshToken: saved.RefreshToken}, accountID: saved.AccountID, userID: saved.UserID, http: app.spotify.http,
+		cfg: app.cfg, token: oauth2.Token{RefreshToken: saved.RefreshToken}, accountID: saved.AccountID, userID: saved.UserID, displayName: saved.DisplayName, http: app.spotify.http,
 	}
 	session := send(t, app, http.MethodGet, "/api/session", "", func(r *http.Request) { r.AddCookie(owner) })
 	if session.Code != http.StatusOK || !strings.Contains(session.Body.String(), `"connected":true`) {

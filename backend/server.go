@@ -187,24 +187,23 @@ func (a *appServer) signedIn(r *http.Request) bool {
 
 func (a *appServer) session(w http.ResponseWriter, r *http.Request) {
 	response := struct {
-		UserID    string       `json:"user_id,omitempty"`
-		SignedIn  bool         `json:"signed_in"`
-		Connected bool         `json:"connected"`
-		LoginURL  string       `json:"login_url"`
-		FastJob   *fastJobLink `json:"fast_job,omitempty"`
+		UserID      string       `json:"user_id,omitempty"`
+		DisplayName *string      `json:"display_name,omitempty"`
+		SignedIn    bool         `json:"signed_in"`
+		Connected   bool         `json:"connected"`
+		LoginURL    string       `json:"login_url"`
+		FastJob     *fastJobLink `json:"fast_job,omitempty"`
 	}{LoginURL: a.cfg.base + "/auth/login"}
 	if !a.signedIn(r) {
 		jsonResponse(w, http.StatusOK, response)
 		return
 	}
-	_, err := a.spotify.accessToken(r.Context(), "")
+	access, err := a.spotify.accessToken(r.Context(), "")
 	if err != nil && !errors.Is(err, errDisconnected) {
 		writeUpstreamError(w, err)
 		return
 	}
-	a.spotify.mu.Lock()
-	response.UserID = a.spotify.userID
-	a.spotify.mu.Unlock()
+	response.UserID, response.DisplayName = a.spotify.sessionIdentity(r.Context(), access)
 	response.SignedIn = true
 	response.Connected = err == nil
 	a.jobMu.Lock()

@@ -26,11 +26,12 @@ type spotifyClient struct {
 	cfg  config
 	http *http.Client
 
-	mu        sync.Mutex
-	token     oauth2.Token
-	pkce      bool
-	userID    string
-	accountID string
+	mu          sync.Mutex
+	token       oauth2.Token
+	pkce        bool
+	userID      string
+	displayName *string
+	accountID   string
 }
 
 type spotifyError struct {
@@ -73,8 +74,9 @@ func safeTokenError(err error) error {
 }
 
 type spotifyProfile struct {
-	AccountID string `json:"account_id"`
-	ID        string `json:"id"`
+	DisplayName string `json:"display_name"`
+	AccountID   string `json:"account_id"`
+	ID          string `json:"id"`
 }
 
 func (s *spotifyClient) profile(ctx context.Context, access string) (spotifyProfile, error) {
@@ -89,12 +91,12 @@ func (s *spotifyClient) profile(ctx context.Context, access string) (spotifyProf
 }
 
 // The caller holds s.mu while replacing the cached token.
-func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool, accountID, userID string, pkce bool) error {
+func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool, accountID, userID string, displayName *string, pkce bool) error {
 	if !token.Expiry.After(time.Now()) || token.RefreshToken == "" {
 		return errors.New("Spotify returned an incomplete token")
 	}
 	if persist {
-		if err := writeState(s.cfg.stateFile, diskState{PKCE: pkce, RefreshToken: token.RefreshToken, AccountID: accountID, UserID: userID}); err != nil {
+		if err := writeState(s.cfg.stateFile, diskState{PKCE: pkce, RefreshToken: token.RefreshToken, AccountID: accountID, UserID: userID, DisplayName: displayName}); err != nil {
 			return err
 		}
 	}
@@ -102,6 +104,7 @@ func (s *spotifyClient) storeToken(token *oauth2.Token, persist bool, accountID,
 	s.token = *token
 	s.accountID = accountID
 	s.userID = userID
+	s.displayName = displayName
 	return nil
 }
 
@@ -134,7 +137,7 @@ func (s *spotifyClient) accessToken(ctx context.Context, rejected string) (strin
 		}
 		return "", safeTokenError(err)
 	}
-	if err := s.storeToken(access, access.RefreshToken != s.token.RefreshToken, s.accountID, s.userID, s.pkce); err != nil {
+	if err := s.storeToken(access, access.RefreshToken != s.token.RefreshToken, s.accountID, s.userID, s.displayName, s.pkce); err != nil {
 		return "", err
 	}
 	return access.AccessToken, nil

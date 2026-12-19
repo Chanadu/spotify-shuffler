@@ -196,8 +196,9 @@ async function loadApp() {
     element("connect").href = session.login_url;
     jobKey = `shuffle-job:${location.pathname}:${session.user_id ?? "legacy"}`;
     signOut.hidden = !session.signed_in;
-    element("account-name").hidden = !session.signed_in;
-    element("account-name").textContent = session.user_id || "";
+    const accountName = session.display_name?.trim() || "";
+    element("account-name").hidden = !session.signed_in || !accountName;
+    element("account-name").textContent = accountName;
     if (!session.signed_in || !session.connected) {
       const message = location.hash === "#spotify-sign-in-retry"
         ? "Spotify sign-in expired or was interrupted. Try signing in again."

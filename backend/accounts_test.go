@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func signInTestAccount(t *testing.T, app *appServer, code string) *http.Cookie {
@@ -187,7 +188,7 @@ func TestIOSLoginAndRefreshAfterRestart(t *testing.T) {
 			}
 		case "/v1/me":
 			if r.Header.Get("Authorization") == "Bearer first" {
-				return upstream(200, `{"account_id":"native","id":"listener"}`)
+				return upstream(200, `{"account_id":"native","id":"listener","display_name":"Music Fan"}`)
 			}
 		}
 		t.Fatalf("unexpected upstream request %s", r.URL.Path)
@@ -209,7 +210,7 @@ func TestIOSLoginAndRefreshAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := send(t, restarted, "GET", "/api/session", "", func(r *http.Request) { r.AddCookie(cookies[0]) })
-	if session.Code != 200 || !strings.Contains(session.Body.String(), `"connected":true`) || !strings.Contains(session.Body.String(), "listener") || refreshes != 2 {
+	if session.Code != 200 || !strings.Contains(session.Body.String(), `"connected":true`) || !strings.Contains(session.Body.String(), `"user_id":"listener"`) || !strings.Contains(session.Body.String(), `"display_name":"Music Fan"`) || refreshes != 2 {
 		t.Fatalf("session not restored: %s", session.Body.String())
 	}
 }
@@ -237,5 +238,39 @@ func TestIOSLoginRejectsUnverifiedRequests(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("unexpected grant attempts: %d", calls)
+	}
+}
+
+func TestExistingSessionDisplayName(t *testing.T) {
+	for _, tc := range []struct{ name, profile, want string }{
+		{"named", `{"id":"me","account_id":"mine","display_name":"A Listener"}`, "A Listener"},
+		{"unnamed", `{"id":"me","account_id":"mine","display_name":null}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			app := testApp(t, func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/v1/me" {
+					t.Fatalf("unexpected request %s", r.URL.Path)
+				}
+				calls++
+				return upstream(200, tc.profile)
+			})
+			app.spotify.accountID = "mine"
+			app.spotify.token.AccessToken = "access"
+			app.spotify.token.RefreshToken = "refresh"
+			app.spotify.token.Expiry = time.Now().Add(time.Hour)
+			cookie := ownerSession(t, app)
+			for range 2 {
+				reply := send(t, app, "GET", "/api/session", "", func(r *http.Request) { r.AddCookie(cookie) })
+				var got diskState
+				if json.Unmarshal(reply.Body.Bytes(), &got) != nil || got.UserID != "me" || got.DisplayName == nil || *got.DisplayName != tc.want {
+					t.Fatalf("wrong identity: %s", reply.Body.String())
+				}
+			}
+			saved, err := readState(app.cfg.stateFile)
+			if err != nil || saved.DisplayName == nil || *saved.DisplayName != tc.want || saved.RefreshToken != "refresh" || calls != 1 {
+				t.Fatalf("profile not cached: %v, %d calls", err, calls)
+			}
+		})
 	}
 }

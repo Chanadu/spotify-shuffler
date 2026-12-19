@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/oauth2"
 )
@@ -29,7 +30,7 @@ func (a *appServer) newAccount(key string, state diskState) *appServer {
 	cfg.stateFile = a.accountFile(key)
 	cfg.ownerKey = a.sign("account:" + key)
 	return &appServer{cfg: cfg, prefix: key + ".", spotify: &spotifyClient{
-		cfg: cfg, http: a.spotify.http, accountID: state.AccountID, userID: state.UserID,
+		cfg: cfg, http: a.spotify.http, accountID: state.AccountID, userID: state.UserID, displayName: state.DisplayName,
 		pkce: state.PKCE, token: oauth2.Token{RefreshToken: state.RefreshToken},
 	}}
 }
@@ -129,7 +130,7 @@ func (a *appServer) connectToken(ctx context.Context, access *oauth2.Token, pkce
 	client := worker.spotify
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	if err := client.storeToken(access, true, profile.AccountID, profile.ID, pkce); err != nil {
+	if err := client.storeToken(access, true, profile.AccountID, profile.ID, &profile.DisplayName, pkce); err != nil {
 		return nil, err
 	}
 	return worker, nil
@@ -161,8 +162,33 @@ func (s *spotifyClient) playlistUser(ctx context.Context) (string, error) {
 	if profile.ID == "" || profile.AccountID == "" || (s.accountID != "" && profile.AccountID != s.accountID) {
 		return "", errDisconnected
 	}
-	if err := s.storeToken(&s.token, true, profile.AccountID, profile.ID, s.pkce); err != nil {
+	if err := s.storeToken(&s.token, true, profile.AccountID, profile.ID, &profile.DisplayName, s.pkce); err != nil {
 		return "", err
 	}
 	return profile.ID, nil
+}
+
+// Older saved accounts have no display name field. Cache even an empty name
+// so a Spotify profile without a name doesn't cost a request on every load.
+func (s *spotifyClient) sessionIdentity(ctx context.Context, access string) (string, *string) {
+	s.mu.Lock()
+	if s.displayName != nil || access == "" {
+		defer s.mu.Unlock()
+		return s.userID, s.displayName
+	}
+	s.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	profile, err := s.profile(ctx, access)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil && s.displayName == nil && s.token.AccessToken == access &&
+		(s.accountID == "" || s.accountID == profile.AccountID) && (s.userID == "" || s.userID == profile.ID) {
+		// A failed metadata write must not prevent an existing session from loading.
+		if err := s.storeToken(&s.token, true, profile.AccountID, profile.ID, &profile.DisplayName, s.pkce); err != nil {
+			return s.userID, &profile.DisplayName
+		}
+	}
+	return s.userID, s.displayName
 }
